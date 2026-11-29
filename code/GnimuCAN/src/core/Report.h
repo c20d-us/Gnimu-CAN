@@ -212,25 +212,6 @@ inline size_t formatReport(char *buf, size_t cap, const JobTable &t, const Devic
     o.put("\n");
   }
   o.put("Vehicle: %s\n", vehicleActivityName(d.obd.activity));
-  if (d.sleep.stayAwake) {
-    o.put("Sleep: staying awake (W to allow sleep)");
-  } else if (d.sleep.noSupply) {
-    o.put("Sleep: off - supply below %uV, running from USB", static_cast<unsigned>(d.sleep.noSupplyV));
-  } else if (d.sleep.parked) {
-    o.put("Sleep: parked for %lu of %lu s", static_cast<unsigned long>(d.sleep.parkedForMs / 1000),
-          static_cast<unsigned long>(d.sleep.sleepAfterMs / 1000));
-  } else {
-    o.put("Sleep: not parked");
-  }
-  o.put("\n       slept %lu times since power-up\n", static_cast<unsigned long>(d.sleep.sleepCount));
-  if (d.sleep.woke) {
-    const CentiVolts at = centiVolts(d.sleep.sleptAtV), lo = centiVolts(d.sleep.checkMinV),
-                     hi = centiVolts(d.sleep.checkMaxV), w = centiVolts(d.sleep.wokeAtV);
-    o.put("Sleep: this boot woke for %s\n       after %lu checks asleep %s\n"
-          "       slept at %lu.%02luV, checks read %lu.%02lu-%lu.%02luV, woke at %lu.%02luV\n",
-          d.sleep.wokeFor, static_cast<unsigned long>(d.sleep.checks), d.sleep.asleepFor, at.whole, at.hundredths,
-          lo.whole, lo.hundredths, hi.whole, hi.hundredths, w.whole, w.hundredths);
-  }
   o.put("BLE: %s, MTU %u, sent %lu, failed %lu,\n     refused %lu, max send %lu\xCE\xBCs\n",
         d.ble.connected ? "connected" : "disconnected", static_cast<unsigned>(d.ble.stats.mtu),
         static_cast<unsigned long>(d.ble.stats.sent), static_cast<unsigned long>(d.ble.stats.failed),

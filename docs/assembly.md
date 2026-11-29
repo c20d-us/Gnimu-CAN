@@ -80,7 +80,7 @@ Holes for the carrier's four corner standoffs need to be drilled in the bottom o
     </td>
     <td valign="top">
         Fasten the switch to the end wall with M2.5 screws and nuts. Its lead ends in a JST plug that mates with the lead from the carrier's J3 pads, which comes out of the underside of the board.<br><br>
-        <b>No switch?</b> J3 can be bridged with a wire link, or fitted with a 2-pin header and a jumper. The switch is still the easiest way to turn the device off in the car. The sleep function isn't meant to look after the battery long-term.
+        <b>No switch?</b> J3 can be bridged with a wire link, or fitted with a 2-pin header and a jumper. The switch is still the easiest way to turn the device off in the car, and it has to be turned off whenever it isn't in use: the firmware never sleeps.
     </td>
   </tr>
 </table>
@@ -124,13 +124,13 @@ Holes for the carrier's four corner standoffs need to be drilled in the bottom o
 
 - **Flash and check it on the bench first.** Follow [Build and flash](../README.md#build-and-flash), then the bench steps in [First car test](car-test.md#before-the-car-on-the-bench), including the supply calibration. Each board's voltage reading needs its own `kSupplyCalibration`.
 - **Connecting a laptop in the car:** plug the device in with the switch off, plug in the laptop's USB-C cable, then switch it on. A USB-C laptop may not connect to a board that's already powered.
-- **When you're done for the day:** switch it off or unplug it.
+- **Whenever you're not using it:** switch it off or unplug it. The OBD-II port is powered with the car off, and the device has no sleep and no low-voltage cutoff, so left on it draws from the car's battery for as long as it's connected.
 
 ### Status LED
 
 | Pattern | Meaning |
 |---|---|
-| Off | Switched off, starting up, or asleep. |
+| Off | Switched off, or starting up. |
 | Short flash every 2 s | Waiting for the vehicle: no ECU found yet. |
 | Slow blink, 1 s on, 1 s off | Polling the ECU, no app connected. |
 | Solid | Polling the ECU, an app is connected. |

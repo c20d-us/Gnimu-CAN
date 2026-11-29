@@ -17,10 +17,13 @@ Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data fr
 The first version is vehicle-agnostic: it polls standard Mode 01 OBD-II PIDs over the OBD-II port and should work on most cars from 2008 on. Vehicle-specific variants will come later. It streams the shared [Gnimu frame](https://github.com/c20d-us/Gnimu-protocol); what it fills and how to set up AutoXDL are in [docs/ble-protocol.md](docs/ble-protocol.md).
 
 > [!NOTE]
-> **Work in progress.** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 01 PIDs, and streams the reported values with the supply voltage in Gnimu frames over BLE. It sleeps when the car is parked or its battery is low, waking on a timer to check if it should resume operation. It has had limited testing against actual vehicles. Nothing has been released, and anything here may change at any time.
+> **Work in progress.** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 01 PIDs, and streams the reported values with the supply voltage in Gnimu frames over BLE. It has had limited testing against actual vehicles. Nothing has been released, and anything here may change at any time.
 
 > [!WARNING]
 > **This device connects to your car's diagnostic port and transmits on its CAN bus.** It's a personal project, not a product: it hasn't been tested on any cars other than the author's, and it comes with no warranty. If you build or use it, you do so entirely at your own risk. Read [Use at your own risk](#use-at-your-own-risk) first.
+
+> [!IMPORTANT]
+> **Switch the device off, or unplug it, whenever you're not using it.** The OBD-II port is powered even with the car off, and the firmware has no sleep and no low-voltage cutoff: switched on, the device stays fully awake and draws from the car's battery for as long as it's plugged in. Use the carrier's switch, or unplug it from the OBD-II port.
 
 ## Hardware
 
@@ -91,7 +94,7 @@ To check a new board and the command-line toolchain, see [tools/](tools/README.m
 Gnimu-CAN is open source, and anyone is welcome to build, use or fork it. That said, it plugs into your car and interacts with the vehicle's electronics. **Make sure you understand what that means before you experiment with it.**
 
 - **It transmits on your car's bus.** It listens first, and it's designed to stay quiet unless it has a reason to speak, but to read data it sends OBD-II requests through the connector, and on a car whose diagnostic port is behind a gateway it sends probe frames to find out whether the car is on. Any device on a car's bus can, in the wrong circumstances, cause warning lights, stored fault codes, modules that wake up or misbehave, or worse.
-- **It draws power from your car's battery.** The OBD-II port is powered even when the car is off. The firmware sleeps when the car is parked, but it isn't designed to look after a battery for weeks. Switch it off or unplug it when you park for long periods.
+- **It draws power from your car's battery.** The OBD-II port is powered even when the car is off, and the device never sleeps or cuts itself off on a low battery. Left switched on in a parked car, it keeps drawing current and keeps asking the car for data, which can flatten the battery and may keep the car's own modules awake. **Switch it off or unplug it whenever you're not using it.**
 - **The hardware is yours to get right.** Wiring mistakes, a short, the wrong termination setting or a poor connection can damage the device, the car's wiring or its electronics. Check your build carefully before plugging it in.
 - **Don't let it distract you while driving.** Set it up, read the console and change settings with the car parked, or with a passenger doing it. Follow your local laws, and the rules of any event or track you take it to.
 - **It's not affiliated with any car maker, and nobody supports it for you.** Vehicle and product names used here are for identification only.

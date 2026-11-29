@@ -13,12 +13,10 @@
 #include "../core/ResetReason.h"
 #include "../core/RunStateMachine.h"
 #include "../core/Scheduler.h"
-#include "../core/SleepPolicy.h"
 #include "../core/StatusLed.h"
 #include "../core/SupplyMonitor.h"
 #include "../peripherals/ble/BlePeripheral.h"
 #include "../platform/Clock.h"
-#include "../platform/DeepSleep.h"
 #include "Console.h"
 #include "Diagnostics.h"
 #include "SystemConfig.h"
@@ -97,12 +95,6 @@ class App {
   void logSupport();
   void logBitmap(uint32_t responseId, uint8_t base, uint32_t bitmap);
   void logSchedule();
-  // A timer wake from deep sleep: a quick supply reading and a listen on the
-  // bus, then either back to sleep (never returns) or on into a full boot.
-  void wakeCheck(SleepRecord r);
-  // Goes into deep sleep for `kind`'s interval. Never returns.
-  [[noreturn]] void goToSleep(SleepKind kind);
-  static uint32_t checkIntervalS(SleepKind kind);
   [[noreturn]] void restart(RestartReason why);
   // Console C: the counters App owns.
   void clearStats();
@@ -145,14 +137,6 @@ class App {
   bool canOn_ = false;  // CAN is running: there's a 12V supply
   uint32_t stepStartMs_ = 0;
   bool stepReplied_ = false;  // a PID 0x00 reply arrived during a probe
-  // Sleep.
-  SleepPolicy sleepPolicy_;
-  SleepView sleepView_ = {};
-  bool stayAwake_ = false;      // the console's W
-  bool wokeFromSleep_ = false;  // this boot follows a wake check that found the car awake
-  SleepRecord wake_ = {};       // ... and what that check saw
-  WakeReason wokeFor_ = WakeReason::None;
-  float wokeAtV_ = 0.0f;
   StatusLed statusLed_;
   RunStateMachine machine_;
   uint8_t sequence_ = 0;  // the frame header's sequence number

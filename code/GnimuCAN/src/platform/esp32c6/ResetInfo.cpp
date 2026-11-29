@@ -43,8 +43,6 @@ ResetCause ResetInfo::cause() {
       return ResetCause::Panic;
     case ESP_RST_USB:
       return ResetCause::Usb;
-    case ESP_RST_DEEPSLEEP:
-      return ResetCause::WakeDeepSleep;
     default:
       return ResetCause::Unknown;
   }

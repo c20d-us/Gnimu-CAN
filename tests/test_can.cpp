@@ -61,32 +61,25 @@ static void testRejectsOtherFrames() {
   assert(!obd2::parseMode01Reply(ext, 0x0C, r));
 }
 
-static ProbePolicy policy() { return ProbePolicy({12.4f, 3000, 10000}); }
+static ProbePolicy policy() { return ProbePolicy({5000}); }
 
-static void testProbeNeedsHighSupplyHeldAndSilentBus() {
+// A probe only on a silent bus: with traffic there's no need.
+static void testProbeNeedsASilentBus() {
   ProbePolicy p = policy();
-  p.supply(true, 12.3f, 0);
-  assert(!p.due(true, 10000));  // below the threshold
-  p.supply(true, 12.5f, 10000);
-  assert(!p.due(true, 12999));  // not held long enough
-  assert(p.due(true, 13000));
-  assert(!p.due(false, 13000));  // traffic on the bus: no need
-  p.supply(false, 0.0f, 13000);
-  assert(!p.due(true, 20000));  // no valid reading
+  assert(p.due(true, 0));
+  assert(!p.due(false, 0));
 }
 
-// One probe every 10 s for as long as the bus is silent and the supply high,
-// with no cap.
+// One probe every 5 s for as long as the bus is silent, with no cap.
 static void testProbesKeepComingEveryInterval() {
   ProbePolicy p = policy();
-  p.supply(true, 14.0f, 0);
   uint32_t now = 3000;
   for (uint32_t i = 0; i < 100; i++) {
     assert(p.due(true, now));
     p.record(ProbeResult::NoAck, now);
     assert(p.attempts() == i + 1);
-    assert(!p.due(true, now + 9999));  // waiting out the interval
-    now += 10000;
+    assert(!p.due(true, now + 4999));  // waiting out the interval
+    now += 5000;
   }
   assert(p.due(true, now));
   assert(p.last() == ProbeResult::NoAck);
@@ -95,23 +88,13 @@ static void testProbesKeepComingEveryInterval() {
   assert(p.due(true, now + 1));  // lost again: no wait for the first
 }
 
-static void testDippingSupplyRestartsTheHold() {
-  ProbePolicy p = policy();
-  p.supply(true, 12.6f, 0);
-  p.supply(true, 12.2f, 2000);
-  p.supply(true, 12.6f, 2500);
-  assert(!p.due(true, 5000));
-  assert(p.due(true, 5500));
-}
-
 int main() {
   testRequestIsPaddedSingleFrame();
   testParsesRpmReply();
   testParsesSecondEcu();
   testRejectsOtherFrames();
-  testProbeNeedsHighSupplyHeldAndSilentBus();
+  testProbeNeedsASilentBus();
   testProbesKeepComingEveryInterval();
-  testDippingSupplyRestartsTheHold();
   printf("test_can: ok\n");
   return 0;
 }

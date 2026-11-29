@@ -49,8 +49,6 @@ static DeviceStatus worstCase() {
          UINT32_MAX, UINT32_MAX, UINT32_MAX, true, UINT32_MAX, -16383.75f};
   }
   d.obd.activity = VehicleActivity::EngineRunning;
-  d.sleep = {false, false, 99.0f, true, UINT32_MAX, UINT32_MAX, UINT32_MAX, true, "supply at the engine-running level",
-             "below cutoff", UINT32_MAX, 99.99f, 99.99f, 99.99f, 99.99f};
   return d;
 }
 
@@ -91,8 +89,6 @@ static DeviceStatus widestInPractice() {
   d.ble.stats.failed = d.ble.stats.refused = 99999999;
   d.ble.stats.maxSendUs = 99999;
   d.ble.stats.mtu = 517;
-  d.sleep.sleepCount = 99999999;
-  d.sleep.checks = 99999999;
   d.obd.bundling = true;
   d.obd.bundles = {true, false, BundleFault::None, 6, 999999999, 999999999, 999999999, 99999999, 99999999};
   return d;
@@ -155,10 +151,10 @@ static void testConsoleHelp() {
   const size_t n = formatConsoleHelp(buf, sizeof(buf), 3600);
   assert(n > 0 && n + 1 < sizeof(buf) && buf[n - 1] == '\n');
   for (const char* want : {"D report", "E event log", "E n", "V version", "P protocol", "A number 0-3600",
-                           "0 stops", "USB only: C clear", "L status on/off (up to 3600 lines)", "R restart",
-                           "W stay awake"})
+                           "0 stops", "USB only: C clear", "L status on/off (up to 3600 lines)", "R restart"})
     assert(strstr(buf, want) != nullptr);
   assert(strstr(buf, "N =") == nullptr);  // not an N command
+  assert(strstr(buf, "W ") == nullptr);   // stay awake went with sleep
   size_t start = 0;
   for (size_t i = 0; i < n; i++) {
     if (buf[i] != '\n') continue;

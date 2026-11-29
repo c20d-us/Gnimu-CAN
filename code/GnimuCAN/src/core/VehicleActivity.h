@@ -43,7 +43,6 @@ inline VehicleActivity vehicleActivity(bool rpmFresh, float rpm, float runningMi
     case SupplyLevel::EngineRunning:
       return VehicleActivity::EngineRunning;
     case SupplyLevel::Parked:
-    case SupplyLevel::BelowCutoff:
       return VehicleActivity::Parked;
     case SupplyLevel::Unknown:
       break;

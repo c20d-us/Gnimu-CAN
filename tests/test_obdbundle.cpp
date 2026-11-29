@@ -355,6 +355,15 @@ static void testFallBack() {
   now += 20;
   assert(p.next(now, req));
   p.checkTimeout(now + 50);
+  // Whatever the failures were, one PID alone first: answered, with the
+  // engine running, and it falls back, giving the last failure.
+  assert(!p.takeFellBack());
+  now += 60;
+  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
+  p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
+  assert(p.checkAnswered());
+  p.settleCheck(true);
   assert(p.takeFellBack() && !p.takeFellBack());
   const BundleStats& b = p.bundleStats();
   assert(b.fellBack && !b.active && b.fault == BundleFault::Timeout && b.failures == 5);
@@ -436,17 +445,49 @@ static void stallAfterFirst(ObdPoller<5>& p, uint32_t& now) {
 
 static void testNothingAfterFlowControl() {
   // The first frames come, the rest never do (a gateway dropping the flow
-  // control): the ECU is answering, so no check first. One PID per request,
-  // and the reason says why.
+  // control). RPM alone is answered, with the engine running: one PID per
+  // request, and the reason says why.
   ObdPoller<5> p(kFiveFast, kBundled);
+  p.setCheckChannel(0);
   uint32_t now = 1000;
   startBundled(p, now, true);
   for (int i = 0; i < 3; i++) stallAfterFirst(p, now);
-  assert(p.takeFellBack() && !p.checkAnswered());
+  assert(!p.takeFellBack());
+  CanFrame req;
+  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
+  p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
+  p.settleCheck(true);
+  assert(p.takeFellBack());
   const BundleStats& b = p.bundleStats();
   assert(b.fellBack && b.fault == BundleFault::NoRest && b.failures == 3);
+  assert(p.next(now + 20, req) && req.data[0] == 2);
+}
+
+static void testMixedFailuresEngineStopped() {
+  // The Santa Cruz switching off: a reply cut off after its first frame,
+  // then two timeouts. RPM alone is answered, with the engine stopped: it
+  // keeps multi-PID requests.
+  ObdPoller<5> p(kFiveFast, kBundled);
+  p.setCheckChannel(0);
+  uint32_t now = 1000;
+  startBundled(p, now);
+  stallAfterFirst(p, now);
   CanFrame req;
-  assert(p.next(now, req) && req.data[0] == 2);
+  for (int i = 0; i < 2; i++) {
+    assert(p.next(now, req) && req.data[0] > 2);
+    p.checkTimeout(now + 50);
+    now += 60;
+  }
+  assert(!p.takeFellBack());
+  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  const uint8_t rpm[] = {4, 0x41, 0x0C, 0x00, 0x00};
+  p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
+  assert(p.checkAnswered());
+  p.settleCheck(false);
+  assert(!p.takeFellBack() && p.bundleStats().active);
+  now += 60;
+  assert(p.next(now, req) && req.data[0] > 2);
 }
 
 static void testLostPartWayIsATimeout() {
@@ -469,7 +510,7 @@ static void testLostPartWayIsATimeout() {
     p.checkTimeout(now + 50);
     now += 60;
   }
-  // All timeouts: one PID alone first, and it's answered; nothing more
+  // Three failures: one PID alone first, and it's answered; nothing more
   // goes until the caller says whether the engine runs. Running: the ECU
   // is there and doesn't take multi-PID requests.
   assert(!p.takeFellBack());
@@ -622,6 +663,7 @@ int main() {
   testLateCycles();
   testFullRequestCarriesOver();
   testNothingAfterFlowControl();
+  testMixedFailuresEngineStopped();
   testLostPartWayIsATimeout();
   testCarGoingQuietKeepsMultiPid();
   testEngineStoppedKeepsMultiPid();

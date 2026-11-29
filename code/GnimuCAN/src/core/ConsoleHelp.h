@@ -22,7 +22,7 @@ inline size_t formatConsoleHelp(char* buf, size_t cap, uint32_t maxCount) {
                          "  D report, E event log (E n: the last n), V version, P protocol\n"
                          "  A number 0-%lu: that many status lines, one a second; 0 stops\n"
                          "  USB only: C clear counters, L status on/off (up to %lu lines),\n"
-                         "  R restart, W stay awake on/off\n",
+                         "  R restart\n",
                          m, m);
   if (n < 0 || cap == 0) return 0;
   return static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1;
