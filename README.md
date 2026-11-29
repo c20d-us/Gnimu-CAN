@@ -17,7 +17,7 @@ Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data fr
 The first version is vehicle-agnostic: it polls standard Mode 01 OBD-II PIDs over the OBD-II port and should work on most cars from 2008 on. Vehicle-specific variants will come later. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol); what it fills and how to set up AutoXDL are in [docs/ble-protocol.md](docs/ble-protocol.md).
 
 > [!NOTE]
-> **Pre-release (v0.1.0).** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 01 PIDs (several per request), and streams the reported values with the supply voltage in Gnimu protocol frames over BLE. It has been tested on two cars, a 2018 BMW M2 and a 2024 Hyundai Santa Cruz ([car-test.md](docs/car-test.md)). The [Gnimu protocl frame](https://github.com/c20d-us/Gnimu-protocol) it sends is still in progress, so the BLE interface may change before 1.0, and anything here may change between releases.
+> **Pre-release (v0.1.0).** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 01 PIDs (several per request), and streams the reported values with the supply voltage in Gnimu protocol frames over BLE. It has been tested on two cars, a 2018 BMW M2 and a 2024 Hyundai Santa Cruz ([car-test.md](docs/car-test.md)). The [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol) it sends is still in progress, so the BLE interface may change before 1.0, and anything here may change between releases.
 
 > [!WARNING]
 > **This device connects to your car's diagnostic port and transmits on its CAN bus.** It's a personal project, not a product: it hasn't been tested on any cars other than the author's, and it comes with no warranty. If you build or use it, you do so entirely at your own risk. Read [Use at your own risk](#use-at-your-own-risk) first.
@@ -103,6 +103,6 @@ Gnimu-CAN is open source, and anyone is welcome to build, use or fork it. That s
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+Released under the **GNU General Public License, version 3 or (at your option) any later version**. See [LICENSE](LICENSE).
 
 The Gnimu and Gnimu Labs names and logos are not covered by this license. See the [Gnimu Labs branding usage policy](https://github.com/c20d-us/Gnimu-branding/blob/main/LICENSE.md).
