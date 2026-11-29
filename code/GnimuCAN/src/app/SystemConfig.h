@@ -30,7 +30,7 @@ namespace config {
 // within about a millisecond.
 constexpr uint32_t kCanPeriodUs = 1000;
 constexpr uint32_t kCanBudgetUs = 1000;
-// The frame: one Gnimu frame per period while a client is subscribed.
+// The frame: one Gnimu protocol frame per period while a client is subscribed.
 constexpr uint32_t kEmitPeriodUs = 1000000 / kEmitRateHz;
 constexpr uint32_t kEmitBudgetUs = 2000;
 // The supply voltage: one ADC reading per period, filtered.

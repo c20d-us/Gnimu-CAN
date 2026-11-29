@@ -67,7 +67,7 @@ The same layers as Gnimu, plus `protocol/`, under `code/GnimuCAN/src/`, with the
 | `core/` | Plain C++, host-tested: the scheduler, the run-state machine, the supply monitor, the bus search (listen windows, silence for gateway probes, starting over on a quiet bus), OBD discovery (every reply in P2, choosing the ECU, asking again), the gateway probe policy and probe sequence, the OBD-II request/reply codec, the Mode 01 decoders, the poller, vehicle activity, the LED patterns, the report and status-line formatters, the event log, the BLE Console reply, and the BLE JSON documents. |
 | `platform/` | The board: clock, watchdog, reset reason, hardware ID, the TWAI controller and silent pin (`CanPort`), the supply ADC, the LED, the console port. ESP32-C6 only for now, but kept behind headers so `core/` stays testable. |
 | `peripherals/` | The BLE transport: the Gnimu service on NimBLE, through the Arduino BLE library. |
-| `protocol/` | The Gnimu frame encoder and layout, the protocol repo's C++ reference, copied in. |
+| `protocol/` | The Gnimu protocol frame encoder and layout, the protocol repo's C++ reference, copied in. |
 | `app/` | The job table, the state handling, CAN bring-up and polling, the console, the diagnostics. |
 
 These Gnimu pieces carried over nearly unchanged, copied, not shared: `Scheduler`, `ConsoleEntry`, `Report`, `TextOut`, `StatusLine`, `DeviceId`, `BuildInfo`, `ResetReason`, `RateTracker`, `StatusLed`, and the build script's warnings-as-errors check.
@@ -78,7 +78,7 @@ These Gnimu pieces carried over nearly unchanged, copied, not shared: `Scheduler
 
 ```
 CAN bus ──► can job ──────► OBD poller ──────────► emit job (fixed rate) ──► BLE notify
-            (drain RX,       (one request in         (Gnimu frame)
+            (drain RX,       (one request in         (Gnimu protocol frame)
              send requests)   flight; latest reply,
                               its time and counts)
 supply ADC ──► power job ──────────────────────────►┘
@@ -166,7 +166,7 @@ Neither the probe nor discovery waits inside a job. Each sends its request and r
 
 ### Channels
 
-Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and its period. A period of 0 turns a channel off; any other must be a whole number of cycles (`kObdCycleMs`, 20 ms), which the firmware checks when it compiles. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
+Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and its period. A period of 0 turns a channel off; any other must be a whole number of cycles (`kObdCycleMs`, 20 ms), which the firmware checks when it compiles. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
 
 How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not in the configuration: value = raw × scale + offset, from one data byte or two, minus a second PID's value for a difference such as boost. A field can also have a second-choice PID, asked for when the car's support bitmaps don't list its own but do list that one: some engines (the Santa Cruz's, for one) report coolant only as `0x67`. The D report and log then name the PID asked for (`PID 67 Coolant`). A host test checks the decoders against example replies, and `tests/check_obd_spec.py` checks their PIDs against the frame spec's Mode 01 PID column.
 
@@ -214,7 +214,7 @@ The `obd2` profile also stays useful on those cars: Mode 01 PIDs answer on BMWs 
 
 ## BLE
 
-The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, at the [emit rate](#emit-rate) (20 Hz to start) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
+The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, at the [emit rate](#emit-rate) (20 Hz to start) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
 
 The console's `P` command prints the protocol setup (service, notify characteristic, packet length, and each filled field's type, offset and scale), so setting up an app means copying it from the console.
 
@@ -275,7 +275,7 @@ The console logs each change as `Vehicle: …`, and the status line and `D` repo
 | Job | Every | Work |
 |---|---|---|
 | `can` | 1 ms | Drains TWAI RX. Waiting: checks the bit rate, makes gateway probes, runs ECU discovery. Polling: matches replies, times out the request in flight, sends the next, and notices the car going quiet. |
-| `emit` | 1 / emit rate (33 ms at 30 Hz) | Encodes a Gnimu frame from the latest values and notifies, if a client is subscribed. |
+| `emit` | 1 / emit rate (33 ms at 30 Hz) | Encodes a Gnimu protocol frame from the latest values and notifies, if a client is subscribed. |
 | `power` | 100 ms | Reads the supply ADC, filters it, and logs supply and vehicle-activity changes. |
 | `ble` | 10 ms | BLE housekeeping. |
 | `led` | 25 ms | Status LED. |
@@ -301,7 +301,7 @@ Boot log in the same style:
 BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
 Config: hardware 12v, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
-Config: BLE "Gnimu-CAN 0301821570", Gnimu frame v1, 140 bytes at 30 Hz
+Config: BLE "Gnimu-CAN 0301821570", Gnimu protocol frame v1, 140 bytes at 30 Hz
 Config: supply calibration 1.028, engine running 13.20V
 Gnimu-CAN starting
 Reset: power-on

@@ -28,6 +28,7 @@ command -v arduino-cli >/dev/null 2>&1 || {
 revision="$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')"
 # "-dirty" on the end: built with changes not yet committed.
 version="$(git describe --tags --always --dirty 2>/dev/null || printf '0.0.0-dev')"
+version="${version#v}"  # tag v0.1.0 reads 0.1.0, as Device Information gives it
 build_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 extra_flags="-DGNIMU_VERSION=\"${version}\" -DGNIMU_REVISION=\"${revision}\""

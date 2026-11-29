@@ -135,7 +135,7 @@ inline const char* restartReasonText(RestartReason r) {
   return "unknown";
 }
 
-// The Gnimu frame header's state code: 1 starting, 2 running, 3 waiting,
+// The Gnimu protocol frame header's state code: 1 starting, 2 running, 3 waiting,
 // 4 fault. The protocol's "running" is the same for every Gnimu device;
 // Gnimu-CAN's Polling state sends it.
 inline uint8_t frameStateCode(RunState s) {
