@@ -18,7 +18,7 @@ namespace config {
 
 // BLE
 
-// Gnimu frames sent per second while a client is subscribed. The target is
+// Gnimu protocol frames sent per second while a client is subscribed. The target is
 // 30-50, above the GNSS rate of the app's own position source
 // (docs/architecture.md, Emit rate).
 constexpr uint32_t kEmitRateHz = 30;

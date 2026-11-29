@@ -662,7 +662,7 @@ void App::canJob() {
   }
 }
 
-// One Gnimu frame per period while a client is connected, whether or not
+// One Gnimu protocol frame per period while a client is connected, whether or not
 // anything changed: the app gets a steady rate whatever the car does.
 void App::emitJob() {
   if (!ble_.connected()) return;

@@ -57,7 +57,7 @@ static void testJobsPerState() {
 }
 
 static void testFrameStateCodes() {
-  // The Gnimu frame's header codes: 1 starting, 2 running, 3 waiting, 4 fault.
+  // The Gnimu protocol frame's header codes: 1 starting, 2 running, 3 waiting, 4 fault.
   assert(frameStateCode(RunState::Starting) == 1);
   assert(frameStateCode(RunState::Polling) == 2);
   assert(frameStateCode(RunState::WaitingForVehicle) == 3);

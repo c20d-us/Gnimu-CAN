@@ -1,9 +1,9 @@
 # Gnimu-CAN over BLE
 
-Gnimu-CAN streams the **[Gnimu frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md)**, the one telemetry layout shared by every Gnimu-family device. It never sends anything else. This page covers only what's specific to Gnimu-CAN: its identity, which frame fields it fills, and how to set up AutoX Data Logger (AutoXDL). The layout itself, the conventions, and the encoding rules are in the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) repo.
+Gnimu-CAN streams the **[Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md)**, a telemetry frame layout shared by every Gnimu-family device. It never sends anything else. This page covers only what's specific to Gnimu-CAN: its identity, which frame fields it fills, and how to set up AutoX Data Logger (AutoXDL). The layout itself, the conventions, and the encoding rules are in the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) repo.
 
 > [!NOTE]
-> Gnimu frame v1 is still in progress, so details here may change before it's published. Everything on this page is implemented except the Control characteristic.
+> The Gnimu protocol frame v1 is still in progress, so details here may change before it's published; Gnimu-CAN's 0.x releases send the layout as it stands. Everything on this page is implemented except the Control characteristic.
 
 ## Identity
 
@@ -33,14 +33,25 @@ It also provides the standard Device Information Service (`0x180A`):
 
 Capabilities **12** (vehicle and power). Every field not listed here is sent as 0 with its valid bit clear; the GNSS and IMU blocks' masks are 0.
 
-| Frame field | Block, bit | Offset | Source | Valid when |
-|---|---|---|---|---|
-| Header | — | 0–7 | Device time, sequence, capabilities, state | Always |
-| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C` | Polling, and the car answered within the last second |
-| Throttle position | vehicle, 1 | 77 | OBD-II PID `0x11` | Polling, and the car answered within the last second |
-| Supply voltage | power, 0 | 134 | The supply ADC, through the carrier's ÷11 divider | Always, once the first reading is taken |
+| Frame field | Block, bit | Offset | Source | Polled every | Valid when answered within |
+|---|---|---|---|---|---|
+| Header | — | 0–7 | Device time, sequence, capabilities, state | — | Always valid |
+| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C` | 20 ms | 1 s |
+| Throttle position | vehicle, 1 | 77 | `0x11` | 20 ms | 1 s |
+| Accelerator pedal position | vehicle, 2 | 79 | `0x49` | 100 ms | 1 s |
+| Vehicle speed | vehicle, 3 | 81 | `0x0D` | 100 ms | 1 s |
+| Coolant temperature | vehicle, 4 | 83 | `0x05`, or `0x67` when the car lists only that (the Santa Cruz) | 1 s | 3 s |
+| Intake air temperature | vehicle, 5 | 85 | `0x0F` | 1 s | 3 s |
+| Ambient air temperature | vehicle, 6 | 87 | `0x46` | 5 s | 15 s |
+| Oil temperature | vehicle, 7 | 89 | `0x5C` | 1 s | 3 s |
+| Charge air cooler temperature | vehicle, 9 | 93 | `0x77` | 1 s | 3 s |
+| Boost pressure | vehicle, 11 | 97 | `0x0B` (intake manifold pressure) minus `0x33` (barometric pressure) | 100 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
+| Fuel level | vehicle, 12 | 99 | `0x2F` | 5 s | 15 s |
+| Supply voltage | power, 0 | 134 | The supply ADC, through the carrier's ÷11 divider | — | Always, once the first reading is taken |
 
-More vehicle fields come as the firmware polls more PIDs. Each new one fills its existing frame field, so the frame and any app setup already made don't change.
+A field is polled only if the car's support bitmaps list its PID; one the car doesn't support stays invalid, and the log says so at the start of each session (`OBD: PID 5C Oil temp not supported - not polled`). Of the two cars tested, the M2 supports all of these but charge air cooler temperature, and the Santa Cruz all but oil and charge air cooler temperature. A value is valid while it's fresh: answered within three of its poll periods, and never less than a second (`kStalePeriods`, `kChannelStaleMs`). The polling itself, several PIDs per request, is in [architecture.md](architecture.md#polling).
+
+More vehicle fields come as the firmware polls more PIDs, or reads them some other way. Each new one fills its existing frame field, so the frame and any app setup already made don't change.
 
 **State** in the header follows the device's [run states](architecture.md#run-states): 1 starting, 2 running (Gnimu-CAN's Polling state), 3 waiting for the vehicle, 4 fault. The protocol names code 2 "running" for every Gnimu device.
 
@@ -67,7 +78,7 @@ Then add channels. Up to four are allowed today; the AutoXDL developer has said 
 | Supply (V) | uint16 | 134 | 100 |
 | Device time (ms) | int32 | 0 | 1 |
 
-Device time is optional, but worth recording: it lets a log be re-timed afterwards from the device's own clock.
+Device time is optional, but worth recording: it lets a log be re-timed afterwards from the device's own clock. Any other field above can take one of the four places instead, with its offset and scale from the `P` output below.
 
 The console's `P` command prints the same setup, laid out like the app's form:
 
@@ -81,6 +92,15 @@ Gnimu CAN Protocol
   Device time (ms)    int32        0      1
   RPM                 int16       75      1
   Throttle (%)        int16       77     10
+  Pedal (%)           int16       79     10
+  Speed (km/h)        int16       81     10
+  Coolant (°C)        int16       83     10
+  Intake air (°C)     int16       85     10
+  Ambient (°C)        int16       87     10
+  Oil temp (°C)       int16       89     10
+  CAC temp (°C)       int16       93     10
+  Boost (kPa)         int16       97     10
+  Fuel (%)            uint8       99      1
   Supply voltage (V)  uint16     134    100
 ```
 
@@ -89,8 +109,10 @@ Gnimu CAN Protocol
 The schema characteristic returns what the device fills, as defined by the frame spec:
 
 ```json
-{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":3,"power":1}}
+{"v":1,"d":"Gnimu-CAN","r":30,"fill":{"vehicle":6911,"power":1}}
 ```
+
+`vehicle` 6911 is bits 0–7, 9, 11 and 12: every field Gnimu-CAN can fill. It's fixed by the build, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
 
 ## Device info
 
@@ -105,7 +127,7 @@ The device info characteristic returns the build and current settings, in the [f
 | `emit_hz` | `30` | Frame rate |
 | `run_v` | `13.20` | Engine-running threshold, V |
 | `supply_cal` | `1.028` | Supply calibration factor |
-| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 01 PIDs polled, from `kObdPolls` |
+| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 01 PIDs polled, from `kObdPolls`: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
 
 It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","V","P","n"]`.
 

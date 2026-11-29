@@ -197,7 +197,7 @@ size_t Diagnostics::formatVersion(char* buf, size_t cap) const {
   o.put("Device ID: %s\n", deviceId_);
   o.put("Config: hardware %s, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at %lu kbit/s\n",
         board::kHardwareName, static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
-  o.put("Config: BLE \"%s %s\", Gnimu frame v%u, %u bytes at %lu Hz\n", config::kBleNamePrefix,
+  o.put("Config: BLE \"%s %s\", Gnimu protocol frame v%u, %u bytes at %lu Hz\n", config::kBleNamePrefix,
         deviceId_, static_cast<unsigned>(frame::kSpecVersion), static_cast<unsigned>(frame::kFrameBytes),
         static_cast<unsigned long>(config::kEmitRateHz));
   const unsigned cal = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);

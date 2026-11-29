@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Chris Halstead
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Checks core/Obd2Pids.h against the Gnimu frame spec's Mode 01 PID column.
+"""Checks core/Obd2Pids.h against the Gnimu protocol frame spec's Mode 01 PID column.
 
 Every decoder must fill a field whose spec entry names the same PID. Run by
 tests/run.sh; skipped when the Gnimu-protocol repository isn't checked out
