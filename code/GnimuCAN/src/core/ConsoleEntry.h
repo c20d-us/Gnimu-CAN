@@ -14,8 +14,8 @@ constexpr size_t decimalDigits(uint32_t v) { return v < 10 ? 1 : 1 + decimalDigi
 enum class EntryKind : uint8_t { None, Command, Count, TooLarge, Unrecognised };
 
 // The console's commands, named once here where the letters are recognised:
-// D Report, C Clear, V Version, P Protocol, L ToggleStatus, R Restart, W
-// ToggleStayAwake, E Events. Everything downstream switches on these, so a
+// D Report, C Clear, V Version, P Protocol, L ToggleStatus, R Restart, E
+// Events. Everything downstream switches on these, so a
 // new command can't go unrouted without a warning.
 enum class CommandKind : uint8_t {
   None,
@@ -25,7 +25,6 @@ enum class CommandKind : uint8_t {
   Protocol,
   ToggleStatus,
   Restart,
-  ToggleStayAwake,
   Events,
 };
 
@@ -42,7 +41,6 @@ inline bool reportOnly(CommandKind k) {
     case CommandKind::Clear:
     case CommandKind::ToggleStatus:
     case CommandKind::Restart:
-    case CommandKind::ToggleStayAwake:
       return false;
   }
   return false;
@@ -156,8 +154,6 @@ class ConsoleEntry {
         return CommandKind::ToggleStatus;
       case 'R':
         return CommandKind::Restart;
-      case 'W':
-        return CommandKind::ToggleStayAwake;
       case 'E':
         return CommandKind::Events;
       default:

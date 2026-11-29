@@ -13,7 +13,7 @@ namespace gnimu {
 // vehicle fields are being polled. Whether the engine runs is a separate
 // question (docs/architecture.md, Vehicle activity). Fault: a hardware or stack failure; it
 // doesn't retry. A restart leaves the run altogether rather than being a
-// state. Sleep (docs/architecture.md) comes with the power work.
+// state.
 enum class RunState : uint8_t { Starting, WaitingForVehicle, Polling, Fault };
 enum class FaultReason : uint8_t { None, CanFailed, BleFailed };
 enum class RestartReason : uint8_t { Requested };

@@ -18,8 +18,9 @@ using namespace gnimu;
 
 static const PollChannelConfig kTwo[] = {{0x0C, 40, 2}, {0x11, 40, 1}};
 static const PollerConfig kPoller = {50, 0, 3, 5000, 3, 20, 1, 3};  // one PID per request
-// PID 00 bitmap with 0x0C and 0x11 set (and 0x05, 0x0D, 0x0F, 0x20).
-static const uint32_t kBoth = 0x081A8001;
+// PID 00 bitmap with 0x0C and 0x11 set (and 0x05, 0x0D, 0x0F), and no
+// bitmap after it.
+static const uint32_t kBoth = 0x081A8000;
 
 // A reply carrying the PID's J1979 length: RPM's two bytes (a, b), 0x67's
 // three (a, b, 0), one byte (a) for the rest.
@@ -65,7 +66,7 @@ static void testSupportBitmap() {
   assert(obd2::pidSupported(kBoth, 0x0C));
   assert(obd2::pidSupported(kBoth, 0x11));
   assert(obd2::pidSupported(kBoth, 0x05));
-  assert(obd2::pidSupported(kBoth, 0x20));
+  assert(!obd2::pidSupported(kBoth, 0x20));
   assert(!obd2::pidSupported(kBoth, 0x0B));
   assert(obd2::pidSupported(0x80000000u, 0x01));
   assert(!obd2::pidSupported(0xFFFFFFFFu, 0x00));
@@ -179,6 +180,26 @@ static void testLaterBitmaps() {
   assert(p.channel(3).state == ChannelState::Unsupported);
   assert(p.supportKnown());
   assert(p.next(20, req) && req.data[2] != 0x60);
+
+  // Every bitmap the ECU has, past the highest polled PID, for the log:
+  // here up to 0xA0's, which lists 0xA4 (transmission gear) and no more.
+  {
+    const PollChannelConfig low[] = {{0x0C, 40, 2}, {0x11, 40, 1}};
+    ObdPoller<2> a(low, kPoller);
+    a.start(0x7E0, bit(0x0C) | bit(0x11) | bit(0x20), 0);
+    assert(!a.supportKnown());
+    uint32_t t = 0;
+    for (unsigned base = 0x20; base <= 0x80; base += 0x20, t += 10) {
+      assert(a.next(t, req) && req.data[2] == base);
+      a.onFrame(bitmapReply(0x7E8, static_cast<uint8_t>(base), bit(0x20)), t + 5);
+    }
+    assert(a.next(t, req) && req.data[2] == 0xA0);
+    a.onFrame(bitmapReply(0x7E8, 0xA0, bit(0xA4 - 0xA0)), t + 5);
+    assert(a.supportKnown());
+    assert(a.laterBitmap(0xA0, kept) && kept == bit(0xA4 - 0xA0));
+    assert(!a.laterBitmap(0xC0, kept));
+    assert(a.next(t + 10, req) && (req.data[2] == 0x0C || req.data[2] == 0x11));
+  }
 
   // A second choice (coolant: 0x05, else 0x67), used only when the
   // bitmaps leave out the channel's own PID and list it.
@@ -394,7 +415,6 @@ static void testActivity() {
   // Otherwise the supply level.
   assert(vehicleActivity(false, 800, 400, SupplyLevel::EngineRunning) == VehicleActivity::EngineRunning);
   assert(vehicleActivity(false, 800, 400, SupplyLevel::Parked) == VehicleActivity::Parked);
-  assert(vehicleActivity(false, 0, 400, SupplyLevel::BelowCutoff) == VehicleActivity::Parked);
   assert(vehicleActivity(false, 0, 400, SupplyLevel::Unknown) == VehicleActivity::Unknown);
 }
 

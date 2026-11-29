@@ -103,13 +103,11 @@ App::App()
     : jobs_(this, kJobSpecs),
       scheduler_(jobs_.table()),
       supply_({board::kSupplyDivider, config::kSupplyCalibration, config::kSupplyEmaAlpha,
-               config::kEngineRunningV, config::kLowVoltageCutoffV, config::kSupplyRunningHoldMs,
-               config::kSupplyCutoffHoldMs}),
-      probe_({config::kGatewayProbeMinV, config::kProbeHoldMs, config::kProbeIntervalMs}),
+               config::kEngineRunningV, config::kSupplyRunningHoldMs}),
+      probe_({config::kProbeIntervalMs}),
       search_({config::kCanRateWindowMs, config::kBusSilentMs}),
       discovery_({config::kObdReplyTimeoutMs,
-                  {config::kDiscoveryRetryMs, config::kDiscoveryFastForMs / config::kDiscoveryRetryMs,
-                   config::kDiscoverySlowRetryMs}}),
+                  config::kDiscoveryRetryMs}),
       // The request cap as a minimum gap, 1 ms under so the can job's tick
       // jitter can't make a request wait a whole extra tick.
       poller_(pollTable().channels, {config::kObdReplyTimeoutMs, 1000 / config::kMaxObdRequestsPerSec - 1,
@@ -117,12 +115,10 @@ App::App()
                                      config::kAskEveryoneAfterTimeouts, config::kObdCycleMs,
                                      static_cast<uint8_t>(config::kObdMaxPidsPerRequest),
                                      config::kBundleFallBackAfter}),
-      sleepPolicy_({config::kSleepAfterParkedS * 1000, config::kBusSilentMs, config::kSupplyCutoffHoldMs,
-                    config::kNoSupplyV, config::kSleepGraceMs}),
       statusLed_({config::kLedBlinkHalfMs, config::kLedFaultHalfMs, config::kLedFlashOnMs,
                   config::kLedFlashPeriodMs}),
       diagnostics_(console_, scheduler_.jobs(), scheduler_.allStats(), kJobs, loops_, machine_, supply_,
-                   canSummary_, obdSummary_, sleepView_, ble_, deviceId_, reset_) {
+                   canSummary_, obdSummary_, ble_, deviceId_, reset_) {
   // Here, not in the class: GCC only evaluates it once App is complete.
   static_assert(jobSpecsValid(kJobSpecs), "job specs out of id order, unnamed, or with a zero period");
   for (size_t i = 0; i < kChannels; i++) {
@@ -138,9 +134,6 @@ void App::begin() {
   // First, so boot is covered too: a hang anywhere from here on resets the
   // chip. Each boot step below feeds it.
   const bool watchdog = Watchdog::start();
-  // Before anything visible: most timer wakes go straight back to sleep.
-  SleepRecord sleepRecord;
-  if (DeepSleep::takeRecord(sleepRecord)) wakeCheck(sleepRecord);
   reset_ = makeResetRecord(ResetInfo::cause(), ResetInfo::takeRestartCode());
   PlatformClock::begin();
   StatusLedPort::begin();
@@ -157,25 +150,6 @@ void App::begin() {
   } else {
     console_.log("Watchdog: not started \xE2\x9D\x8C");
   }
-  // The sleep report's fixed fields: settings, and this boot's wake.
-  sleepView_.noSupplyV = config::kNoSupplyV;
-  sleepView_.sleepAfterMs = sleepPolicy_.config().parkedHoldMs;
-  sleepView_.sleepCount = DeepSleep::sleepCount();
-  sleepView_.woke = wokeFromSleep_;
-  if (wokeFromSleep_) {
-    sleepView_.wokeFor = wakeReasonText(wokeFor_);
-    sleepView_.asleepFor = sleepKindName(wake_.kind);
-    sleepView_.checks = wake_.checks;
-    sleepView_.sleptAtV = wake_.sleptAtV;
-    sleepView_.checkMinV = wake_.checkMinV;
-    sleepView_.checkMaxV = wake_.checkMaxV;
-    sleepView_.wokeAtV = wokeAtV_;
-    const CentiVolts v = centiVolts(wokeAtV_), lo = centiVolts(wake_.lowestV);
-    console_.log("Sleep: woke after %lu checks asleep %s: %s (%lu.%02luV, lowest %lu.%02luV) \xE2\x9C\x85",
-                 static_cast<unsigned long>(wake_.checks), sleepKindName(wake_.kind), wakeReasonText(wokeFor_),
-                 v.whole, v.hundredths, lo.whole, lo.hundredths);
-  }
-
   apply(machine_.boot());
 
   for (size_t i = 0; i < kJobs; i++) {
@@ -346,7 +320,7 @@ void App::finishDiscovery(uint32_t now) {
   }
 
   if (!c.chosen) {
-    // Nothing to ask for: stay waiting, and ask again after the backoff.
+    // Nothing to ask for: stay waiting, and ask again in 5 s (kDiscoveryRetryMs).
     console_.log("OBD: no ECU supports the polled PIDs (try %lu) - asking again in %lu s \xE2\x9D\x8C",
                  static_cast<unsigned long>(discovery_.failures()),
                  static_cast<unsigned long>(discovery_.retryInMs() / 1000));
@@ -554,7 +528,7 @@ void App::finishProbe(ProbeResult r) {
   step_ = CanStep::Idle;
   CanPort::stop();
   const uint32_t rate = config::kGatewayProbeBitrate;
-  probe_.record(r, nowMs());
+  probe_.record(r, stepStartMs_);  // the interval runs from when it was sent
   canSummary_.probes = probe_.attempts();
   canSummary_.lastProbe = r;
   console_.log("CAN: gateway probe %lu at %lu kbit/s: %s%s", static_cast<unsigned long>(probe_.attempts()),
@@ -630,21 +604,22 @@ void App::canJob() {
                    static_cast<unsigned long>(poller_.requestId()), static_cast<unsigned long>(poller_.sendId()));
     }
     if (poller_.checkAnswered()) {
-      // Multi-PID requests went unanswered, one PID alone didn't: is the
+      // Multi-PID requests failed, one PID alone was answered: is the
       // engine running? With no RPM channel to tell by, the answer is enough.
       refreshObdSummary(now);
       float rpm = 0.0f;
       const bool running = pollTable().rpm >= kChannels || (rpmFresh(rpm) && rpm >= config::kEngineRunningMinRpm);
       poller_.settleCheck(running);
       if (!running) {
-        console_.log("OBD: multi-PID requests unanswered with the engine stopped (%ld rpm) - keeping them",
+        console_.log("OBD: multi-PID requests failed with the engine stopped (%ld rpm) - keeping them",
                      static_cast<long>(rpm));
       }
     }
     if (poller_.takeFellBack()) {
-      console_.log("OBD: multi-PID requests failed %u times in a row (%s) - one PID per request until the car is found again",
-                   static_cast<unsigned>(config::kBundleFallBackAfter),
-                   bundleFaultText(poller_.bundleStats().fault));
+      console_.log(
+          "OBD: multi-PID requests failed %u times in a row (%s), one PID alone answered - one PID per request "
+          "until the car is found again",
+          static_cast<unsigned>(config::kBundleFallBackAfter), bundleFaultText(poller_.bundleStats().fault));
     }
     logSupport();
     logSchedule();
@@ -707,7 +682,6 @@ void App::emitJob() {
 void App::powerJob() {
   supply_.addSample(SupplyAdc::readPinMv(), nowMs());
   const SupplyStatus& s = supply_.status();
-  probe_.supply(s.valid, s.volts, nowMs());
   if (s.level != loggedLevel_) {
     loggedLevel_ = s.level;
     logSupply(console_, s);
@@ -717,20 +691,6 @@ void App::powerJob() {
     loggedActivity_ = a;
     console_.log("Vehicle: %s", vehicleActivityName(a));
   }
-
-  const uint32_t now = nowMs();
-  float rpm = 0.0f;
-  const bool rpmIsFresh = rpmFresh(rpm);
-  const SleepInputs in = {rpmIsFresh, rpmIsFresh && rpm >= config::kEngineRunningMinRpm, s,
-                          search_.silentForMs(now), stayAwake_};
-  const SleepDecision d = sleepPolicy_.update(in, now);
-  // What changes as it runs; the rest of sleepView_ is set once, in begin().
-  sleepView_.stayAwake = stayAwake_;
-  sleepView_.parked = sleepPolicy_.parked();
-  sleepView_.noSupply = sleepPolicy_.noSupply();
-  sleepView_.parkedForMs = sleepPolicy_.parkedForMs(now);
-  if (d == SleepDecision::Parked) goToSleep(SleepKind::Parked);
-  if (d == SleepDecision::Cutoff) goToSleep(SleepKind::Cutoff);
 }
 
 // Every 10 ms: BLE housekeeping, and one notification of a Console reply
@@ -839,11 +799,6 @@ void App::consoleJob() {
     case CommandKind::Restart:
       apply(machine_.restartRequested());
       break;
-    case CommandKind::ToggleStayAwake:
-      stayAwake_ = !stayAwake_;
-      console_.log(stayAwake_ ? "Sleep: staying awake until W again or a restart"
-                              : "Sleep: allowed again when parked");
-      break;
     case CommandKind::None:
     case CommandKind::Report:
     case CommandKind::Version:
@@ -864,81 +819,6 @@ void App::consoleJob() {
     bleReply_.append("\n", 1);
     bleReply_.finish();
   }
-}
-
-uint32_t App::checkIntervalS(SleepKind kind) {
-  return kind == SleepKind::Parked ? config::kParkedCheckIntervalS : config::kCutoffCheckIntervalS;
-}
-
-void App::wakeCheck(SleepRecord r) {
-  // The supply first: averaged, then through the same calibration and
-  // filter seed as a full boot uses.
-  SupplyAdc::begin();
-  uint64_t sumMv = 0;
-  for (uint32_t i = 0; i < config::kWakeSupplySamples; i++) {
-    sumMv += SupplyAdc::readPinMv();
-    delayMicroseconds(500);
-  }
-  supply_.addSample(static_cast<uint32_t>(sumMv / config::kWakeSupplySamples), nowMs());
-  const float volts = supply_.status().volts;
-
-  // Then listen, at each bit rate in turn. Listen-only: the transceiver
-  // stays silent, so a parked car sees nothing from the device.
-  CanPort::init();
-  uint32_t frames = 0;
-  const uint32_t rates[] = {500000, 250000};
-  for (uint32_t rate : rates) {
-    if (frames > 0 || !CanPort::start(rate, true)) continue;
-    const uint32_t startMs = nowMs();
-    CanFrame f;
-    while (nowMs() - startMs < config::kWakeListenMs) {
-      while (CanPort::receive(f)) frames++;
-      delay(2);
-    }
-    CanPort::stop();
-  }
-
-  r.checks++;
-  if (volts < r.checkMinV) r.checkMinV = volts;
-  if (volts > r.checkMaxV) r.checkMaxV = volts;
-  // The check reads higher than the awake device (kWakeCheckOffsetV), so its
-  // levels are raised to match; readings stay raw, so the D report shows the
-  // real gap. The rise rule compares check readings only, so needs no offset.
-  const float off = config::kWakeCheckOffsetV;
-  const WakeConfig wc = {config::kEngineRunningV + off, config::kLowVoltageCutoffV + off,
-                         config::kCutoffRecoverV + off, config::kWakeRiseV, config::kNoSupplyV};
-  const WakeDecision d = decideWake(wc, r.kind, r.lowestV, volts, frames);
-  r.lowestV = d.lowestV;
-  if (d.result == WakeResult::Boot) {
-    wokeFromSleep_ = true;
-    wake_ = r;
-    wokeFor_ = d.reason;
-    wokeAtV_ = volts;
-    if (frames > 0) search_.frame(nowMs());
-    return;
-  }
-  r.kind = d.result == WakeResult::SleepParked ? SleepKind::Parked : SleepKind::Cutoff;
-  DeepSleep::sleepFor(r, checkIntervalS(r.kind));
-}
-
-void App::goToSleep(SleepKind kind) {
-  const SupplyStatus& s = supply_.status();
-  const CentiVolts v = centiVolts(s.volts);
-  if (kind == SleepKind::Parked) {
-    console_.log("Sleep: parked for %lu s at %lu.%02luV - sleeping, checking every %lu s",
-                 static_cast<unsigned long>(config::kSleepAfterParkedS), v.whole, v.hundredths,
-                 static_cast<unsigned long>(checkIntervalS(kind)));
-  } else {
-    const CentiVolts cut = centiVolts(config::kLowVoltageCutoffV);
-    console_.log("Sleep: supply %lu.%02luV below the %lu.%02luV cutoff - sleeping, checking every %lu s", v.whole,
-                 v.hundredths, cut.whole, cut.hundredths, static_cast<unsigned long>(checkIntervalS(kind)));
-  }
-  console_.flush();
-  CanPort::stop();
-  StatusLedPort::write(false);
-  // No rise baseline yet: the first wake check sets it (kNoBaselineV).
-  const SleepRecord r = {kind, kNoBaselineV, s.volts, 99.0f, 0.0f, 0, DeepSleep::sleepCount() + 1};
-  DeepSleep::sleepFor(r, checkIntervalS(kind));
 }
 
 void App::clearStats() {

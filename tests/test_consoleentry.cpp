@@ -39,7 +39,6 @@ static void testCommands() {
                         {"P\n", CommandKind::Protocol},
                         {"L\n", CommandKind::ToggleStatus},
                         {"R\r", CommandKind::Restart},
-                        {"W\n", CommandKind::ToggleStayAwake},
                         {"E\n", CommandKind::Events},
                         {"d\n", CommandKind::Report},  // lower case too
                         {"e\r\n", CommandKind::Events}};
@@ -47,6 +46,8 @@ static void testCommands() {
     const EntryResult r = feedAll(e, c.text);
     assert(r.kind == EntryKind::Command && r.cmd == c.kind);
   }
+  // W (stay awake) went with sleep.
+  assert(feedAll(e, "W\n").kind == EntryKind::Unrecognised);
 }
 
 static void testCounts() {
@@ -123,7 +124,7 @@ static void testReportOnly() {
   assert(reportOnly(CommandKind::Report) && reportOnly(CommandKind::Version));
   assert(reportOnly(CommandKind::Protocol) && reportOnly(CommandKind::Events));
   assert(!reportOnly(CommandKind::Clear) && !reportOnly(CommandKind::Restart));
-  assert(!reportOnly(CommandKind::ToggleStayAwake) && !reportOnly(CommandKind::ToggleStatus));
+  assert(!reportOnly(CommandKind::ToggleStatus));
   assert(!reportOnly(CommandKind::None));
 }
 

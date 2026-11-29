@@ -69,13 +69,11 @@ constexpr uint32_t kStatusMaxCount = 3600;
 // traffic. Traffic at the rate it's listening at is confirmed by its first
 // clean frame, so finding a live bus takes milliseconds, not a window.
 constexpr uint32_t kCanRateWindowMs = 2000;
-// Gateway probe: the supply must stay at or above kGatewayProbeMinV this long
-// first; then one single-shot frame every kProbeIntervalMs while the bus stays
-// silent, each waiting kProbeReplyMs for an ECU's reply. Longer than the 50 ms
-// ISO 15765-4 P2 limit: a gateway passing the request on may answer later,
-// and waiting costs nothing.
-constexpr uint32_t kProbeHoldMs = 3000;
-constexpr uint32_t kProbeIntervalMs = 10000;
+// Gateway probe: one single-shot frame every kProbeIntervalMs while the bus
+// stays silent at both rates, each waiting kProbeReplyMs for an ECU's reply.
+// Longer than the 50 ms ISO 15765-4 P2 limit: a gateway passing the request
+// on may answer later, and waiting costs nothing.
+constexpr uint32_t kProbeIntervalMs = 5000;
 constexpr uint32_t kProbeReplyMs = 1000;
 // How long the controller gets to report a probe frame sent or failed: a
 // single 8-byte frame takes well under 1 ms at 250 kbit/s.
@@ -109,13 +107,9 @@ constexpr uint8_t kAskEveryoneAfterTimeouts = 3;
 // reply that doesn't parse, "not supported"): one PID per request for the
 // rest of the session.
 constexpr uint8_t kBundleFallBackAfter = 3;
-// With traffic on the bus but no ECU answering, how long before asking again:
-// every 5 s for the first 5 minutes, then once a minute
-// (core/ObdDiscovery.h). Starts over when the bus goes quiet or the car is
-// lost.
+// With traffic on the bus but no ECU answering, how long before asking again
+// (core/ObdDiscovery.h), for as long as the bus has traffic.
 constexpr uint32_t kDiscoveryRetryMs = 5000;
-constexpr uint32_t kDiscoveryFastForMs = 300000;
-constexpr uint32_t kDiscoverySlowRetryMs = 60000;
 
 // The console's event log (the E command, over USB or BLE): the first
 // kBootLogBytes of lines after each boot, kept whole, then a rolling
@@ -129,21 +123,14 @@ constexpr size_t kBleReplyBytes = kBootLogBytes + kEventLogBytes + 512;
 // answered "busy".
 constexpr uint32_t kBleCommandGapMs = 500;
 
-// Sleep
+// The bus and the supply
 
-// No CAN frame for this long counts as a silent bus, one of the parked
-// conditions.
+// No CAN frame for this long: the bus has gone quiet (the car switched off or
+// asleep), and the device starts looking for it again.
 constexpr uint32_t kBusSilentMs = 10000;
-// A wake check: supply readings averaged, then a listen at each bit rate.
-constexpr uint32_t kWakeSupplySamples = 32;
-constexpr uint32_t kWakeListenMs = 150;
 // Below this the regulator can't run the XIAO, so the device must be on USB
-// with no 12 V connected: it never sleeps then (no battery to protect).
+// with no 12 V connected: CAN stays off.
 constexpr float kNoSupplyV = 6.0f;
-// No sleep decisions this long after the supply arrives (at power-up, or a
-// switch-on with USB already connected): the supply level settles and the
-// car's voltage ramps first.
-constexpr uint32_t kSleepGraceMs = 30000;
 
 // Supply voltage
 
@@ -153,8 +140,6 @@ constexpr float kSupplyEmaAlpha = 0.2f;
 // How long the supply must stay above the engine-running threshold (or back
 // below it) before the level changes: long enough to ignore cranking dips.
 constexpr uint32_t kSupplyRunningHoldMs = 3000;
-// How long it must stay below the cutoff before the cutoff counts.
-constexpr uint32_t kSupplyCutoffHoldMs = 5000;
 
 // Status LED patterns.
 constexpr uint32_t kLedBlinkHalfMs = 1000;    // polling, no client: 1 s on, 1 s off
@@ -188,11 +173,7 @@ static_assert(sizeof(kBleNamePrefix) >= 2 && sizeof(kBleNamePrefix) <= 20,
 static_assert(sizeof(kBleManufacturer) >= 2, "BLE manufacturer string must not be empty");
 static_assert(kSupplyCalibration > 0.9f && kSupplyCalibration < 1.1f,
               "supply calibration should be within 10% of 1.0");
-static_assert(kLowVoltageCutoffV > 9.0f && kLowVoltageCutoffV < kEngineRunningV &&
-                  kEngineRunningV < 15.0f,
-              "voltage thresholds must be ordered: 9 V < cutoff < engine running < 15 V");
-static_assert(kGatewayProbeMinV > kLowVoltageCutoffV && kGatewayProbeMinV <= kEngineRunningV,
-              "the gateway probe threshold must sit between the cutoff and engine running");
+static_assert(kEngineRunningV > 12.0f && kEngineRunningV < 15.0f, "the engine-running level must be 12-15 V");
 static_assert(kGatewayProbeBitrate == 500000 || kGatewayProbeBitrate == 250000,
               "the gateway probe runs at 500 or 250 kbit/s");
 static_assert(kProbeReplyMs > kProbeTxConfirmMs && kProbeReplyMs < kProbeIntervalMs,
@@ -213,23 +194,11 @@ static_assert(kStalePeriods >= 2, "a value must stay fresh for at least two poll
 static_assert(kSilentAfterTimeouts >= 1 && kSilentRetryMs >= 1000, "silent channels: at least 1 timeout, retry >= 1 s");
 static_assert(kAskEveryoneAfterTimeouts >= 1 && kAskEveryoneAfterTimeouts * kObdReplyTimeoutMs * 2 < kVehicleLostMs,
               "asking everyone must start well before the vehicle counts as lost");
-static_assert(kDiscoveryRetryMs >= 1000 && kDiscoveryRetryMs <= kDiscoverySlowRetryMs,
-              "discovery retries must be at least 1 s apart, and the slow ones no closer than the fast");
-static_assert(kDiscoveryFastForMs >= kDiscoveryRetryMs, "the fast discovery retries must cover at least one try");
+static_assert(kDiscoveryRetryMs >= 1000, "discovery retries must be at least 1 s apart");
 static_assert(kVehicleLostMs > kObdReplyTimeoutMs * 4, "vehicle-lost window too short to be meaningful");
-static_assert(kSleepAfterParkedS >= 60, "sleeping less than a minute after parking would sleep at traffic lights");
-static_assert(kParkedCheckIntervalS >= 5 && kParkedCheckIntervalS <= 300,
-              "parked check interval must be 5-300 s: shorter wastes power, longer misses starts");
-static_assert(kCutoffCheckIntervalS >= kParkedCheckIntervalS, "the cutoff checks no more often than parked");
-static_assert(kCutoffRecoverV > kLowVoltageCutoffV && kCutoffRecoverV < kEngineRunningV,
-              "cutoff recovery must sit between the cutoff and engine running");
-static_assert(kWakeCheckOffsetV >= 0.0f && kWakeCheckOffsetV <= 0.5f,
-              "the wake-check offset should be 0-0.5 V; more means the reading itself needs fixing");
-static_assert(kWakeRiseV >= 0.1f && kWakeRiseV <= 1.0f, "wake rise must be 0.1-1.0 V: below 0.1 is ADC noise");
 static_assert(kBusSilentMs >= kVehicleLostMs, "the bus must be silent longer than the vehicle-lost window");
-static_assert(kNoSupplyV > 1.0f && kNoSupplyV < kLowVoltageCutoffV - 2.0f,
-              "the no-supply level must sit well below the cutoff and above ADC noise at 0 V");
-static_assert(kWakeListenMs >= 50, "a wake listen shorter than 50 ms can miss slow traffic");
+static_assert(kNoSupplyV > 1.0f && kNoSupplyV < 9.0f,
+              "the no-supply level must sit well below a car battery and above ADC noise at 0 V");
 static_assert(kSupplyEmaAlpha > 0.0f && kSupplyEmaAlpha <= 1.0f, "alpha must be in (0, 1]");
 static_assert(kStatusPeriodUs > 0, "status period must be positive");
 static_assert(kLedPeriodUs / 1000 <= kLedFaultHalfMs,

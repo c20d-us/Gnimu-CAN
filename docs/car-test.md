@@ -2,7 +2,9 @@
 
 A checklist for the first complete unit (12V carrier v1.0 and OBD-II helper) in the car, the 2018 BMW F87 M2. It's two sessions: a **voltage log** first, with nothing transmitting, then the **firmware** itself. Each section ends with what its results decide.
 
-Everything here is a plan, written before the boards arrived. Change it as you go.
+Everything here is a plan, written before the boards arrived, followed by the results. Change it as you go.
+
+Sleep, the low-voltage cutoff and the gateway probe's 12.4V threshold have since been removed (2026-11-29): the device must be switched off or unplugged when not in use. The plan's sleep checks no longer apply and are marked so; the results record what the firmware did at the time.
 
 ---
 
@@ -12,7 +14,7 @@ With the new board on the bench rig, before it goes anywhere near the car:
 
 - [ ] **Board check.** `scripts/tool.sh board_check --flash --monitor`: the LED blinks, BLE advertises, and A0 reads.
 - [ ] **Calibrate the supply reading.** Flash the firmware (`scripts/flash.sh --build --monitor`). Set the bench supply to about 12.6V and measure it **with a multimeter at the board's 12V input**, not the supply's display, which reads to only 0.1V. Read `Supply:` from the `D` report and set `kSupplyCalibration` in `Config.h` to *meter ÷ reported*, times the current value. Rebuild, flash, and check at 12.0V and 14.2V too: within about ±0.05V is good.
-- [ ] **Sleep wake check on the new board.** Let it sleep (fake ECU `OFF`, 12.6V, 5 minutes), then wake it at 14.2V and look at the `D` report's `Sleep: this boot woke for …` line: compare *slept at* with *checks read*. The breadboard showed a 0.05–0.15V gap; the PCB's ground layout may shrink it. Set `kWakeCheckOffsetV` in `Config.h` to the gap (*checks read* minus *slept at*, with the supply unchanged throughout).
+- [x] ~~**Sleep wake check on the new board.**~~ No longer applies: the firmware doesn't sleep.
 - [ ] **Fake ECU run.** Discovery, polling at about 25 Hz each, `OFF`/`ON`, and `GATEWAY`, as on the breadboard, plus `SECOND` (a transmission ECU that answers first). With more channels turned on in `kObdPolls`, check the later bitmaps are read, then `SILENT xx` (the channel goes `NOT ANSWERING` and the rest keep their rates) and `REFUSE xx` (the channel is dropped). For the gateway test, set the fake ECU to `GATEWAY`: the device should probe within about 5 s of the bus going silent.
 - [ ] **Termination switch off.** The CAN Pal's termination switch must be **off** before the board goes in the car: the car's bus is already terminated. (It's on for the bench rig.)
 - [ ] **Flash the voltage logger last**, with the board on USB: `scripts/tool.sh voltage_log --flash --monitor`, then `CLEAR LOG` and `STATUS`.
@@ -37,7 +39,7 @@ Nothing transmits in this session: the logger only listens. It records, once a s
 | Plug in with the car off and locked | 5 min | Parked voltage; whether the OBD bus is silent (gatewayed) when locked |
 | Unlock, ignition on, engine off | 2 min | Whether the OBD bus wakes with the ignition |
 | Start the engine, idle | 5 min | The cranking dip; the charging voltage after a start (the M2 read 15.1V) |
-| Drive, including 10+ minutes of steady cruising | 15–20 min | **The low phase of intelligent alternator control**, which the 12.4V probe threshold and the RPM override are for. Lift off the throttle a few times: charging spikes should show in `v_max` |
+| Drive, including 10+ minutes of steady cruising | 15–20 min | **The low phase of intelligent alternator control**, which the RPM override is for. Lift off the throttle a few times: charging spikes should show in `v_max` |
 | Stop, idle | 5 min | Warm idle voltage |
 | Engine off, lock the car | 30–60 min | **How fast the surface charge decays**, which decides how soon voltage alone stops saying "engine running"; how long the bus stays awake after locking |
 
@@ -55,7 +57,7 @@ scripts/tool.sh voltage_log --dump m2-drive-1.csv
 |---|---|
 | Frames per second while the car is on | **Listening or probing:** frames on the OBD port mean the device finds the bus by listening; none means the M2's port is gatewayed and needs the gateway probe |
 | Frames when ignition-on but engine off | Whether ignition-on alone wakes the bus |
-| Lowest cruising voltage | **The probe threshold (12.4V)** and whether the 13.2V engine-running level is ever reached while cruising |
+| Lowest cruising voltage | Whether the 13.2V engine-running level is ever reached while cruising |
 | Voltage over the 30–60 min after shutdown | **The parked hold (5 min) and the 0.3V rise rule:** how long after shutdown the surface charge keeps the voltage above 13.2V, and how much it falls in the first minutes |
 | Post reading vs logged reading | The voltage drop between the battery and OBD pin 16 |
 | Any `# boot` sections after the first | Whether cranking browns the device out |
@@ -82,17 +84,16 @@ The real firmware, with a laptop on the console and AutoXDL on the phone. **Driv
 
 | When | Check | Look for |
 |---|---|---|
-| Car off, locked | Boot log, then `D` | `CAN: no traffic …`. A parked M2 sits above the 12.4V probe threshold (12.6V last time), so expect a gateway probe every 10 s until it sleeps, 5 minutes after parking: the known trade-off. Note what each one reports |
+| Car off, locked | Boot log, then `D` | `CAN: no traffic …`, and a gateway probe every 5 s while the bus stays silent. Note what each one reports |
 | Ignition on | Boot or status line | `CAN: traffic at 500 kbit/s` (listening) **or** `CAN: gateway probe … an ECU answered` (gatewayed). Then `OBD: answered: …` (every ECU that replied), `OBD: ECU 0x7E8 chosen`, and which PIDs are supported. Vehicle: **ignition on** |
 | Engine idling | Status line | RPM and throttle values and **their rates** (target 25 Hz each); Vehicle: **engine running** |
 | Driving | Status line | Rates holding; `D` for timeouts. Vehicle stays **engine running** even when the supply drops below 13.2V while cruising (the RPM override) |
 | AutoXDL | Connect and record a few minutes | RPM, throttle and supply voltage in the recording |
 | Engine off | Console | `OBD: no replies for 2 s - waiting for the vehicle`; Vehicle: **parked** once the supply falls below 13.2V |
-| 5+ min after locking | Console | `Sleep: parked for 300 s … - sleeping`. The console then disconnects |
-| Start the car again | LED, AutoXDL | The device wakes within about 30 s: from traffic, 13.2V, or a rise. AutoXDL reconnects (its auto-reconnect setting) |
+| Start the car again | LED, AutoXDL | Polling within about 5 s; AutoXDL stays connected |
 | End | `D` | The job table (max µs and max late), `CAN:` error counters, `OBD:` timeouts |
 
-**When you're done:** J3 off, or unplug the unit. Sleep isn't meant to look after the battery long-term.
+**When you're done:** J3 off, or unplug the unit. The device doesn't sleep, so left on it draws from the battery.
 
 **What it decides:**
 
@@ -103,7 +104,7 @@ The real firmware, with a laptop on the console and AutoXDL on the phone. **Driv
 | Reply rates while driving | **Whether polling needs more throughput:** multi-PID requests, a longer timeout, or the M2 profile reading identifiers directly |
 | Timeouts | Whether the M2's ECU answers within 50 ms |
 | Activity during cruising | Whether the RPM override holds the activity at "engine running" through the low-voltage phase |
-| Time from shutdown to sleep, and from start to polling | Whether 5 min parked and 30 s checks suit the paddock |
+| Time from start to polling | Whether a restart is found quickly |
 | Job table | Whether the car's bus load changes anything (the bench's roughly 5 ms stall included) |
 
 ---
@@ -231,19 +232,57 @@ The engine-running discovery restart and the stale-request fix, the same sequenc
 
 - **Running, both sessions:** about 3,400 multi-PID requests, no failures, no late cycles; after the switch-off, `no replies for 2 s` and no fall back.
 - **The supply came too late to help.** After the switch-off the port kept chattering and discovery backed off as before (tries at 101, 106, 111 and 116 s, then 30 s). The ECU answered the 30 s try at 146 s, with RPM fresh at once, but the supply reached the engine-running level only at 157.5 s, 11 s later: the M2's alternator doesn't charge straight after a start (intelligent alternator control). So the supply rule never fired, and the restart was found when the backoff allowed. In the earlier run the supply rose first, 7 s before the next try; on the M2 it isn't a dependable signal.
-- **The first discovery took about 35 s.** Plugging in woke the bus (traffic at 1.5 s), the four fast tries were spent by 16.7 s with the car still off, and the start fell in the 30 s wait; the supply rule found it at 36.9 s, about 10 s before the next try. Fixed: discovery asks every 5 s for the first 5 minutes of chatter, then once a minute; with that, the supply rule saved too little to keep, and is gone.
+- **The first discovery took about 35 s.** Plugging in woke the bus (traffic at 1.5 s), the four fast tries were spent by 16.7 s with the car still off, and the start fell in the 30 s wait; the supply rule found it at 36.9 s, about 10 s before the next try. Fixed: discovery asks every 5 s for the first 5 minutes of chatter, then once a minute; with that, the supply rule saved too little to keep, and is gone. Since then, with sleep removed, discovery asks every 5 s for as long as the bus has traffic.
 - **The supply read 13.20V, "engine running"**, when it went back to waiting, again for about 15 s after the switch-off.
+
+## Results: Santa Cruz, no sleep (2026-11-29)
+
+Sleep and the low-voltage cutoff removed, discovery every 5 s, the probe every 5 s with no voltage gate. One boot: plugged in with the engine off, started, switched off, restarted.
+
+- **Version and console:** `pre-bundling-4-gfd31f4d-dirty`; no `Sleep:` lines, the help ends `R restart`.
+- **Probes:** every 6 s rather than 5 (9.3, 15.3, 21.3 s): the interval was counted from each probe's result, after its 1 s wait for a reply. Fixed: it counts from when the probe is sent.
+- **Found:** at 32.3 s, and after the restart at 158.1 s, 5 s after the previous probe; multi-PID again from the start of the new session.
+- **Running, both sessions:** about 1,220–1,250 multi-PID requests, 2.6 PIDs each, no failures, no late cycles; RPM and Throttle every 20 ms, replies 14–16 ms on average. Coolant from PID 0x67, 18 to 40 °C.
+- **BLE:** 16 frames refused, all in the first 13 s; none after.
+- **Switching off still fell back** (134.3 s, `no reply in time, though one PID alone is answered`), with no sign of RPM alone being asked: the activity stayed at `ignition on` from 123 s until `parked` at 135 s, so no reply of 400 rpm or more came. The check ran only when all three failures were timeouts; one of another kind (most likely a reply cut off after its first frame, as the ECU shut down) made it fall back at once, and the log gave the last failure's text, which claimed one PID alone was answered. Fixed: RPM alone is asked after any three failures in a row, and the reason is just `no reply in time`.
+- **Skipped `can` runs:** about 1% (1,926 of 179,394, about 10 a second), with the same 6 ms longest lateness.
+
+## Results: Santa Cruz, the check after any failure (2026-11-29)
+
+The RPM check after any three failures, and probes timed from when they're sent. The same sequence: plugged in with the engine off, started, switched off, restarted.
+
+- **Probes 5 s apart:** 9.3, 14.3, 19.3 s, and after the switch-off 96.7, 101.7, 106.7 s. The answered ones log about a second earlier than the others, having no reply wait to sit out.
+- **Found:** at 23.3 s, and after the restart at 110.7 s, multi-PID from the start of each session.
+- **Running, both sessions:** about 2,000 and 1,260 multi-PID requests, 2.6 PIDs each, no failures, no late cycles; replies 15–16 ms on average.
+- **Switching off:** no fall back, and no check either: the ECU went quiet (`no replies for 2 s` at 91.7 s, 13 s after the engine stopped) without three multi-PID failures in a row. The engine-stopped check still hasn't come up on a car.
+- **Skipped `can` runs:** about 0.26% (347 of 134,344, about 2.6 a second), down from about 1% in the run before, with a 5.2 ms longest lateness.
+
+## Results: Santa Cruz, every support bitmap (2026-11-29)
+
+Every later bitmap read, past the highest polled PID.
+
+- **Bitmaps past 0x80:** `PIDs 81-A0 (0004000F): 8E 9D 9E 9F A0` and `PIDs A1-C0 (04080000): A6 AD`, and none after. No 0xA4 (transmission gear) and nothing in 0xB0-0xBF (transmission fluid temperature among them): the Santa Cruz offers neither in Mode 01. 0xA6 is the odometer.
+- **Cost:** all five later bitmaps read in about 56 ms (the ECU chosen at 8.353 s, support known at 8.409 s), then polling as before.
+- **Found** at the second probe, 8.3 s; switched off at 47 s, waiting by 60 s, probing every 5 s.
+
+## Results: M2, discovery every 5 s and every bitmap (2026-11-29)
+
+Plugged in with the engine off, started, switched off, restarted; one log at the end.
+
+- **Discovery every 5 s on a chattering bus:** traffic from 1.3 s, `no ECU answered` at 1.3, 6.4 and 11.4 s, each `asking again in 5 s`; the ECU answered the fourth try, at 16.5 s, as the ignition came on (`engine running` at 17.6 s). After the switch-off (95.8 s) the bus kept chattering, and tries went every 5 s again (96.3 to 111.4 s); the ECU answered at 116.5 s, the try after the restart. Found within 5 s each time.
+- **Asking everyone:** the first session moved to `0x7DF` after 150 ms, as before; the second started there, remembered for the boot.
+- **No fall back** at either switch-off.
+- **Bitmaps:** `PIDs 61-80 (01000000): 68`, the last; nothing past 0x80, so no 0xA4 (transmission gear). The M2 doesn't offer gear in Mode 01 either: like transmission temperature, it's for the Mode 22 profile.
+- **Skipped `can` runs:** about 0.6% (974 of 164,847), with a 6 ms longest lateness.
 
 ## Next run
 
-- **M2, plug in and start, and switch off and restart:** discovery every 5 s (`asking again in 5 s` on every try for the first 5 minutes), and polling within about 5 s of the engine starting either way.
-- **M2, plugged in and locked, without starting:** when the bus falls silent (`CAN: no frames for 10 s - listening again`), to see whether the 5 s requests keep the car's network awake longer than it would otherwise stay.
-- **Either car:** watch for `multi-PID requests unanswered with the engine stopped` at a switch-off, the check that hasn't come up yet.
+- **Either car:** at a switch-off, `multi-PID requests failed with the engine stopped (0 rpm) - keeping them` rather than a fall back, if a shutdown ever goes that way.
 
 ---
 
 ## After both sessions
 
-- [ ] Update `Config.h` and `SystemConfig.h` from the results: probe threshold, engine-running level, parked hold, check interval, rise threshold.
-- [ ] Answer open question 3 in `docs/architecture.md`, and add the M2's numbers to it.
+- [ ] Update `Config.h` from the results: the engine-running level (the other thresholds went with sleep).
+- [ ] Answer open question 1 in `docs/architecture.md`, and add the M2's numbers to it.
 - [ ] Decide whether the M2 profile comes next.

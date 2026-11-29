@@ -88,8 +88,7 @@ void Diagnostics::handle(const ConsoleCommand& cmd) {
       console_.printEvents(cmd.hasArg ? cmd.arg : 0);
       break;
     case CommandKind::Restart:
-    case CommandKind::ToggleStayAwake:
-      break;  // App acts on these
+      break;  // App acts on it
     case CommandKind::ToggleStatus:
       armStatus(statusRemaining_ != 0 ? 0 : config::kStatusMaxCount);
       break;
@@ -139,7 +138,6 @@ size_t Diagnostics::formatBleReply(const ConsoleCommand& cmd, char* buf, size_t 
     case CommandKind::Clear:
     case CommandKind::ToggleStatus:
     case CommandKind::Restart:
-    case CommandKind::ToggleStayAwake:
       break;
   }
   return 0;
@@ -167,7 +165,6 @@ DeviceStatus Diagnostics::snapshot(uint64_t nowUs) const {
   s.can = CanPort::status();
   s.canSummary = can_;
   s.obd = obd_;
-  s.sleep = sleep_;
   s.ble.connected = ble_.connected();
   s.ble.stats = ble_.stats();
   s.consoleDropped = console_.dropped();
@@ -198,16 +195,15 @@ size_t Diagnostics::formatVersion(char* buf, size_t cap) const {
   formatBuildLine(line, sizeof(line), buildInfo());
   o.put("%s\n", line);
   o.put("Device ID: %s\n", deviceId_);
-  const CentiVolts probeV = centiVolts(config::kGatewayProbeMinV);
-  o.put("Config: hardware %s, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at %lu.%02luV\n",
-        board::kHardwareName, probeV.whole, probeV.hundredths);
+  o.put("Config: hardware %s, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at %lu kbit/s\n",
+        board::kHardwareName, static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
   o.put("Config: BLE \"%s %s\", Gnimu frame v%u, %u bytes at %lu Hz\n", config::kBleNamePrefix,
         deviceId_, static_cast<unsigned>(frame::kSpecVersion), static_cast<unsigned>(frame::kFrameBytes),
         static_cast<unsigned long>(config::kEmitRateHz));
   const unsigned cal = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
-  const CentiVolts run = centiVolts(config::kEngineRunningV), cutoff = centiVolts(config::kLowVoltageCutoffV);
-  o.put("Config: supply calibration %u.%03u, engine running %lu.%02luV, cutoff %lu.%02luV\n", cal / 1000,
-        cal % 1000, run.whole, run.hundredths, cutoff.whole, cutoff.hundredths);
+  const CentiVolts run = centiVolts(config::kEngineRunningV);
+  o.put("Config: supply calibration %u.%03u, engine running %lu.%02luV\n", cal / 1000, cal % 1000, run.whole,
+        run.hundredths);
   return o.len;
 }
 
@@ -286,11 +282,10 @@ size_t Diagnostics::formatSchema(char* buf, size_t cap) const {
 }
 
 size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
-  char emit[12], run[12], cutoff[12], cal[12];
+  char emit[12], run[12], cal[12];
   snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(config::kEmitRateHz));
-  const CentiVolts r = centiVolts(config::kEngineRunningV), c = centiVolts(config::kLowVoltageCutoffV);
+  const CentiVolts r = centiVolts(config::kEngineRunningV);
   snprintf(run, sizeof(run), "%lu.%02lu", r.whole, r.hundredths);
-  snprintf(cutoff, sizeof(cutoff), "%lu.%02lu", c.whole, c.hundredths);
   const unsigned k = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
   snprintf(cal, sizeof(cal), "%u.%03u", k / 1000, k % 1000);
   // The PIDs polled, from Config.h's kObdPolls: "0C,11,...".
@@ -308,7 +303,6 @@ size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
       {"probe_kbps", "500", false},
       {"emit_hz", emit, false},
       {"run_v", run, false},
-      {"cutoff_v", cutoff, false},
       {"supply_cal", cal, false},
       {"pids", pids, true},
   };

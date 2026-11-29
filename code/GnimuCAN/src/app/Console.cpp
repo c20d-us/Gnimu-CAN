@@ -60,8 +60,8 @@ void Console::printReport(const JobTable& jobs, const DeviceStatus& status) {
 void Console::flush() {
   // The port's transmit timeout is 0 so that output never blocks, and flush()
   // waits only that long: it returned at once and left the last, partial USB
-  // packet unsent (a sleep line cut off at exactly 64 bytes, on the bench).
-  // This runs only just before a restart or sleep, so a short wait is fine,
+  // packet unsent (a line cut off at exactly 64 bytes, on the bench). This
+  // runs only just before a restart, so a short wait is fine,
   // and with no host reading it gives up after the timeout.
   Serial.setTxTimeoutMs(100);
   Serial.flush();

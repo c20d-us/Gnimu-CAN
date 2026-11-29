@@ -42,7 +42,7 @@ The first target is the **12V CAN carrier (XIAO) v1.0** from [Gnimu-PCB](https:/
 
 What follows from the hardware:
 
-- **The device is powered whenever the car's battery is connected.** OBD pin 16 is unswitched. The carrier's switch (J3) can cut power by hand, but the firmware has no way to cut its own. For long-term parking, J3 off or unplugging the device is the plan; the firmware's [sleep](#power-and-sleep) covers the shorter gaps, such as the paddock between runs.
+- **The device is powered whenever the car's battery is connected.** OBD pin 16 is unswitched. The carrier's switch (J3) can cut power by hand, but the firmware has no way to cut its own, and it doesn't sleep. **Whenever it isn't in use, switch it off with J3 or unplug it.** Left on, it stays fully awake and draws from the car's battery for as long as it's connected, and keeps asking the car for data (see [Power](#power)).
 - **Listen-only is the hardware default.** A blank or crashed MCU can't put anything on the car's bus. The firmware drives `CAN_SILENT` low only once it has confirmed the bit rate, or for the single frame of a [gateway probe](#bring-up).
 - **The firmware can see the vehicle's supply voltage.** That provides evidence of whether the engine is running (alternator charging, about 13.5–14.8V) or the car is parked (about 12.0–12.7V), and warns it before it flattens the battery.
 - **A USB console in the car needs a specific connection sequence.** The XIAO's 5V pin is the USB connector's VBUS line, so a device plugged into the OBD-II port with the switch on puts about 4.8V on it, and a USB-C host (such as a MacBook) won't attach to a VBUS that already has voltage present. To connect a laptop to a device plugged into the car's OBD-II port:
@@ -64,8 +64,8 @@ The same layers as Gnimu, plus `protocol/`, under `code/GnimuCAN/src/`, with the
 
 | Layer | What's in it |
 |---|---|
-| `core/` | Plain C++, host-tested: the scheduler, the run-state machine, the supply monitor, the bus search (listen windows, silence for gateway probes, starting over on a quiet bus), OBD discovery (every reply in P2, choosing the ECU, the backoff), the gateway probe policy and probe sequence, the OBD-II request/reply codec, the Mode 01 decoders, the poller, vehicle activity, the sleep policy and wake check, the LED patterns, the report and status-line formatters, the event log, the BLE Console reply, and the BLE JSON documents. |
-| `platform/` | The board: clock, watchdog, reset reason, hardware ID, the TWAI controller and silent pin (`CanPort`), the supply ADC, the LED, the console port, deep sleep and the record kept across it (`DeepSleep`). ESP32-C6 only for now, but kept behind headers so `core/` stays testable. |
+| `core/` | Plain C++, host-tested: the scheduler, the run-state machine, the supply monitor, the bus search (listen windows, silence for gateway probes, starting over on a quiet bus), OBD discovery (every reply in P2, choosing the ECU, asking again), the gateway probe policy and probe sequence, the OBD-II request/reply codec, the Mode 01 decoders, the poller, vehicle activity, the LED patterns, the report and status-line formatters, the event log, the BLE Console reply, and the BLE JSON documents. |
+| `platform/` | The board: clock, watchdog, reset reason, hardware ID, the TWAI controller and silent pin (`CanPort`), the supply ADC, the LED, the console port. ESP32-C6 only for now, but kept behind headers so `core/` stays testable. |
 | `peripherals/` | The BLE transport: the Gnimu service on NimBLE, through the Arduino BLE library. |
 | `protocol/` | The Gnimu frame encoder and layout, the protocol repo's C++ reference, copied in. |
 | `app/` | The job table, the state handling, CAN bring-up and polling, the console, the diagnostics. |
@@ -126,26 +126,23 @@ The emitter keeps its rate fixed whatever happens upstream. That's the consisten
 
 Discovery is OBD-only (`core/ObdDiscovery.h`). The bus search (`core/BusSearch.h`) only finds the bus, says when it's silent enough for a probe, and notices when it goes quiet; it knows nothing of ECUs. A future CAN tap build, which only listens and decodes broadcast frames, would share the bus search and leave out discovery, probes, polling and every transmit path.
 
-If no ECU answers discovery, or none that answers supports RPM or throttle, the device goes back to listening and asks again: every 5 s for the first 5 minutes, then once a minute. Plugging the device in or opening the door wakes many cars' buses well before the engine runs, and a car that has just switched off may keep chattering, so the first 5 minutes cover getting in and starting, and a stop and restart, with at most about 5 s from the ECU answering to polling. A bus that chatters without ever answering OBD (modules awake in a parked car, or a car that answers only on 29-bit IDs) then sees a request a minute for as long as it chatters (about 60 an hour); when it falls silent, the probe takes over. The count starts over when the bus goes quiet or the car is lost. A start more than 5 minutes into a chattering bus waits up to a minute; power-cycling the device asks at once.
+If no ECU answers discovery, or none that answers supports RPM or throttle, the device goes back to listening and asks again every 5 s, for as long as the bus has traffic. Plugging the device in or opening the door wakes many cars' buses well before the engine runs, and a car that has just switched off may keep chattering (the M2's does), so a start is found within about 5 s of the ECU answering, whenever it comes. A bus that chatters without ever answering OBD (modules awake in a parked car, or a car that answers only on 29-bit IDs) sees a request every 5 s for as long as the device is on; when it falls silent, the probe takes over.
 
 When ECUs answer but none supports a polled PID, the device logs which answered, shows it in the D report (`OBD: answered: 0x7E9 - none supports the polled PIDs, asking again later`), and stays in WaitingForVehicle, asking again on that backoff rather than polling. Polling would find nothing to ask for, declare the vehicle lost after 2 s and rediscover it, over and over.
 
-Either way, **once the bus goes quiet**, no frames for 10 s, the device takes it that the car has switched off and starts over: the bit-rate check, and discovery from its first interval.
+Either way, **once the bus goes quiet**, no frames for 10 s, the device takes it that the car has switched off and starts over: the bit-rate check, then probes and discovery.
 
-If step 3 hears nothing, there are two possible reasons: the car is off, or the OBD port is behind a gateway that stays silent until a scan tool asks for something. Gatewayed ports are common from roughly the late 2010s on, the BMW F-series included. The supply voltage is the only hint, and a weak one:
+If step 3 hears nothing, there are two possible reasons: the car is off, or the OBD port is behind a gateway that stays silent until a scan tool asks for something. Gatewayed ports are common from roughly the late 2010s on, the BMW F-series included. Nothing on a silent port tells the two apart, so the device asks:
 
-- **Supply below the probe threshold** (12.4V, set in `Config.h`): the car is treated as off. The device goes to [WaitingForVehicle](#run-states) and keeps listening.
-- **Supply at or above it** for 3 s, with the bus silent at **both** rates (a whole listen window at each, with no frame and no bus error): the car may be on behind a gateway, so the device makes a **gateway probe**. Silence at both rates means a live bus at the other bit rate is always found first, so a probe never goes onto a bus running at the other rate.
+- **With the bus silent at both rates** (a whole listen window at each, with no frame and no bus error), the car may be on behind a gateway, so the device makes a **gateway probe**. Silence at both rates means a live bus at the other bit rate is always found first, so a probe never goes onto a bus running at the other rate.
   1. It drives `CAN_SILENT` low and starts TWAI in normal mode at the probe rate, 500 kbit/s (set in `Config.h`). Nearly every gatewayed car uses that rate.
   2. It sends one Mode 01 PID `0x00` request to `0x7DF` as a **single-shot** frame. The controller doesn't retransmit it, so a wrong rate produces at most one bad frame.
   3. A valid reply within 1 s confirms the rate, and bring-up continues at step 4. That's longer than the 50 ms ISO 15765-4 allows an ECU: a gateway passing the request on may answer later, and waiting costs nothing.
   4. Otherwise it stops TWAI, releases `CAN_SILENT`, logs the result ("no acknowledgement", "acknowledged, no reply" or "controller error"), and keeps listening in WaitingForVehicle.
-  5. It probes again every 10 s for as long as the bus stays silent and the supply stays up. There's no cap, so a car started at any time is found: a parked car that never answers sees one frame every 10 s until the device sleeps, 5 minutes after parking, and wake checks only listen.
+  5. It probes again every 5 s, counted from when each probe was sent, for as long as the bus stays silent. There's no cap, so a car started at any time is found: a parked car that never answers sees one frame every 5 s for as long as the device is on, which is one more reason to switch it off when it isn't in use.
 - **Having heard the bus earlier doesn't rule a probe out.** Some gatewayed ports carry traffic only for a few seconds after a diagnostic request, then fall silent until asked again (see the [car-test results](car-test.md#results-hyundai-santa-cruz-2026-11-25)). Silence at both rates is the only condition, since it's what keeps a probe off a live bus at the other rate.
 
 Neither the probe nor discovery waits inside a job. Each sends its request and returns. Later `can` runs, every millisecond, check whether the controller has reported the frame sent, take the replies as they arrive, or give up at the timeout. Until the step finishes, the rate check and probe policy stay paused. Waiting inside the job would hold BLE, the LED and the console for the whole timeout.
-
-**Why 12.4V and not the 13.2V engine-running threshold.** Many modern cars, the BMW F-series among them, use intelligent alternator control: the alternator often stops charging while the engine runs, and the supply sits around 12.4–12.8V. A 13.2V trigger would miss those cars. The cost is that a healthy parked battery (about 12.6–12.8V) also passes, so a parked gatewayed car can see probes, one every 10 s until the device sleeps. A voltage log of a drive ([car-test.md](car-test.md)) will show whether it needs adjusting.
 
 ### Polling
 
@@ -154,7 +151,7 @@ Neither the probe nor discovery waits inside a job. Each sends its request and r
 - **Replies of several frames.** A reply to several PIDs is 0x41, then each PID the ECU supports followed by its data, in any order. Past seven bytes it spans several CAN frames (ISO 15765-2): a first frame, then consecutive frames once the device sends flow control. The flow control goes to the ECU's physical address, as ISO 15765-4 requires, even when requests go to everyone, and asks for the rest with no gaps and no further flow control. The `can` job sends it within about a millisecond of the first frame. The reply is split strictly against what was asked: each PID must be one asked for and not repeated, and the data lengths (each PID's length from SAE J1979, in `core/Obd2Pids.h`) must add up exactly. A frame out of sequence, or anything that doesn't split exactly, loses the whole reply, so a malformed reply can never put a wrong value in a channel.
 - **A PID left out of a reply.** An ECU leaves out a PID it can't answer. That counts as a timeout for that channel only, and after 3 in a row the D report marks it `NOT ANSWERING`. It keeps its turns: leaving it in a request costs a byte, not a round trip.
 - **Flow control a gateway drops.** A gateway might drop flow control sent to the ECU's physical address. The ECU's first frame then arrives and nothing follows, which the poller tells apart from a reply that never comes: it counts against multi-PID polling straight away, with the reason `nothing after flow control`. The M2's gateway, which passes only functional requests, does pass flow control to `0x7E0`.
-- **Falling back to one PID per request.** A multi-PID request that times out, a reply that doesn't parse, or "not supported" to the request counts against multi-PID polling, not against its channels; a good reply starts the count over. After 3 in a row, the poller asks for one PID per request for the rest of the session, and logs why; the D report says so too. Each session, from the car being found to it being lost, starts with multi-PID requests again: a car that really can't take them costs about 4 requests at each start, and a fall back that happened as the car shut down lasts only until it's found gone. Three timeouts alone don't prove anything, since a car switching off goes quiet the same way, and the Santa Cruz's ECU stops answering multi-PID requests a couple of seconds before single ones as it shuts down. So after three timeouts in a row the poller first asks for RPM alone. Unanswered, the car has gone quiet: multi-PID polling carries on, and the vehicle-lost rule below takes over. Answered (even "busy") with the engine running (400 rpm or more, the [vehicle activity](#vehicle-activity) threshold), the ECU is there and doesn't take multi-PID requests, so it falls back. Answered with the engine stopped, the car is most likely shutting down: multi-PID polling carries on, the count started over, and the log says so (`multi-PID requests unanswered with the engine stopped (0 rpm) - keeping them`). The cost: a car that can't take multi-PID requests, with the ignition on and the engine off, keeps trying them, and its values go stale until the engine starts. With no RPM channel in the table, an answer alone decides. A car that can't take several PIDs per request, or a gateway that drops flow control, ends up there by itself. `kObdMaxPidsPerRequest = 1` in `Config.h` asks for one PID per request from the start.
+- **Falling back to one PID per request.** A multi-PID request that times out, a reply that doesn't parse, or "not supported" to the request counts against multi-PID polling, not against its channels; a good reply starts the count over. After 3 in a row, the poller asks for one PID per request for the rest of the session, and logs why; the D report says so too. Each session, from the car being found to it being lost, starts with multi-PID requests again: a car that really can't take them costs about 4 requests at each start, and a fall back that happened as the car shut down lasts only until it's found gone. Three failures alone don't prove anything, since a car switching off goes quiet the same way, perhaps part-way through a reply, and the Santa Cruz's ECU stops answering multi-PID requests a couple of seconds before single ones as it shuts down. So after three failures in a row, of whatever kind, the poller first asks for RPM alone. Unanswered, the car has gone quiet: multi-PID polling carries on, and the vehicle-lost rule below takes over. Answered (even "busy") with the engine running (400 rpm or more, the [vehicle activity](#vehicle-activity) threshold), the ECU is there and doesn't take multi-PID requests, so it falls back, and the log gives the last failure as the reason. Answered with the engine stopped, the car is most likely shutting down: multi-PID polling carries on, the count started over, and the log says so (`multi-PID requests failed with the engine stopped (0 rpm) - keeping them`). The cost: a car that can't take multi-PID requests, with the ignition on and the engine off, keeps trying them, and its values go stale until the engine starts. With no RPM channel in the table, an answer alone decides. A car that can't take several PIDs per request, or a gateway that drops flow control, ends up there by itself. `kObdMaxPidsPerRequest = 1` in `Config.h` asks for one PID per request from the start.
 - **A request cap.** Whatever the channel periods add up to, requests go no faster than `kMaxObdRequestsPerSec` (100 a second, in `Config.h`), so the car's diagnostic bus never sees more.
 - **Replies only from the polled ECU, exactly as asked.** A reply counts only if it comes from that ECU's response ID. Every reply, to one PID or several, a support bitmap included, goes through the same receiver and the same strict split: the PIDs asked for, each with exactly its SAE J1979 length. To one PID, anything else (a late reply to an earlier request, or one too short) is ignored, and the request waits on for its reply.
 - **Direct requests, or ask everyone.** Requests go to the chosen ECU's physical address (`0x7E0` for `0x7E8`). Some gateways pass only functional requests (`0x7DF`) from the OBD port ([car-test results](car-test.md)), so if the first 3 requests of a session all time out, polling asks everyone instead, still taking replies only from the chosen ECU. The switch is logged and remembered for the rest of the boot, and the D report shows `requests to 0x7DF, everyone`. Asking everyone means other ECUs that support a PID may answer too; those replies are ignored, and the request cap bounds the traffic.
@@ -190,7 +187,7 @@ How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not i
 
 **Boost** is the difference of two PIDs. Manifold absolute pressure (`0x0B`) is polled at boost's period, and barometric pressure (`0x33`) as a helper every 5 s, with no frame field of its own; it shows in the D report as `Barometric`. Boost is fresh only while both are, and reads negative under vacuum. `0x0B` tops out at 255 kPa absolute, about 1.5 bar of boost at sea level.
 
-**Support.** The PID `0x00` reply covers PIDs `0x01`–`0x20`. Before polling a channel above that, the poller asks for the support bitmap that covers it (`0x20`, `0x40`, `0x60`), each only when the one before says it exists. A channel the ECU doesn't list isn't polled, and the log says so once support is known. The log also gives the bitmaps themselves, once a boot, so it shows everything a car offers in Mode 01, not just the channels polled: each answering ECU's PID `0x00` bitmap from discovery, then the chosen ECU's later ones as the poller reads them, each in hex with the PIDs it lists (`OBD: 0x7E9 PIDs 01-20 (98180001): 01 04 05 0C 0D 20`). Only the chosen ECU's later bitmaps are read, and only as far as the highest polled PID needs.
+**Support.** The PID `0x00` reply covers PIDs `0x01`–`0x20`. Before polling, the poller reads every later support bitmap the ECU has (`0x20`, `0x40`, … `0xE0`), each only when the one before says it exists: they settle the channels above `0x20`, and show what else the car offers. That's at most seven requests, a few tens of milliseconds, at the start of each session. A channel the ECU doesn't list isn't polled, and the log says so once support is known. The log also gives the bitmaps themselves, once a boot, so it shows everything a car offers in Mode 01, not just the channels polled: each answering ECU's PID `0x00` bitmap from discovery, then the chosen ECU's later ones as the poller reads them, each in hex with the PIDs it lists (`OBD: 0x7E9 PIDs 01-20 (98180001): 01 04 05 0C 0D 20`). Only the chosen ECU's later bitmaps are read.
 
 **Fresh values.** A channel's value goes into the frame only while it's at most three of its periods old, and never less than 1 second, so a 1 Hz temperature doesn't flicker out between polls. The schema's vehicle fill mask lists the enabled channels' fields; the frame's valid bits say which the car is providing at the moment.
 
@@ -202,7 +199,7 @@ How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not i
 - **How to ask for each channel:** the service and identifier (Mode 01 PID, or a manufacturer-specific identifier), and how to decode the reply.
 - **How to tell the car is awake,** for the bring-up and power logic.
 
-The scheduler, poller, emitter, BLE packet, power and sleep logic, console and states don't change between profiles. A channel is a channel, wherever it came from.
+The scheduler, poller, emitter, BLE packet, power handling, console and states don't change between profiles. A channel is a channel, wherever it came from.
 
 What a manufacturer-specific profile is likely to need, and v1 leaves room for:
 
@@ -231,7 +228,6 @@ The console's `P` command prints the protocol setup (service, notify characteris
 | **WaitingForVehicle** | Hardware is fine, but no ECU is answering yet: the bus is silent, or discovery is under way or being retried. | All |
 | **Polling** | An ECU answers, and the vehicle fields are being polled. Streams when a client is subscribed. | All |
 | **Fault** | The CAN controller or BLE failed to start. Doesn't retry; `R` restarts. | `power`, `led`, `console` |
-| **Sleep** | Car parked or the battery low, so the device goes into deep sleep with a timer wake. Like a restart, it leaves the run; waking is a fresh boot. | None |
 
 | From | Event | To |
 |---|---|---|
@@ -239,22 +235,26 @@ The console's `P` command prints the protocol setup (service, notify characteris
 | Starting | Hardware fine | WaitingForVehicle |
 | WaitingForVehicle | ECU found | Polling |
 | Polling | No replies for 2 s | WaitingForVehicle |
-| Any running state | Parked for 5 minutes, or below the cutoff ([Sleep](#sleep-and-the-cutoff)) | Sleep |
-| Sleep | Timer wake that finds the car awake | Starting (fresh boot) |
 
 Starting always goes through WaitingForVehicle, even when traffic is heard at boot: discovery runs in the `can` job, so the device is waiting until the ECU answers, a few milliseconds later.
 
 The state is called Polling, not Running, because it's about whether the device can talk to the car, not whether the engine runs: an ECU answers with the ignition on and the engine off too. Whether the engine runs is the separate [vehicle activity](#vehicle-activity). The frame header's state code for it stays "running" (2), since that code describes the device.
 
-Unlike Gnimu, Polling and WaitingForVehicle move back and forth without a restart. A car switching off and on again is normal operation, not a failure. Sleep, though, always comes back through a fresh boot, so the device still starts up only one way.
+Unlike Gnimu, Polling and WaitingForVehicle move back and forth without a restart. A car switching off and on again is normal operation, not a failure. There's no sleep state: the device runs until it's switched off or unplugged.
 
 While waiting, a subscribed client still gets packets at the emit rate, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
 
 ---
 
-## Power and sleep
+## Power
 
-Because the device runs from OBD pin 16, it has to stop drawing current on its own when the car is parked.
+> **Switch the device off with its switch (J3), or unplug it, whenever it isn't in use.** OBD pin 16 is powered even with the car off, and the firmware has no sleep and no low-voltage cutoff: switched on, the device stays fully awake, drawing from the car's battery, for as long as it's connected. On a parked car it also keeps asking: a gateway probe every 5 s on a silent bus, or an ECU request every 5 s on a bus that chatters. Left on in a parked car, it can flatten the battery and may keep the car's own network from going to sleep.
+
+The supply is still watched, every 100 ms in every state:
+
+- **For the frame:** the supply voltage is a frame field, live in every state.
+- **For CAN:** below 6V the regulator can't run the XIAO, so the device must be on USB with no 12V connected. CAN stays off then, so a bench session or a flash never touches a car's bus, and the D report says `CAN: off - no 12V supply (USB alone)`.
+- **For the vehicle activity** below.
 
 ### Vehicle activity
 
@@ -263,45 +263,10 @@ Separate from the run state (can the device talk to the car?), the device keeps 
 | Signal available | Activity |
 |---|---|
 | **RPM, fresh** (answered within the last second) | **Engine running** at 400 RPM or more, past cranking speed. **Ignition on** below that: an ECU answers, but the engine isn't turning. |
-| **No fresh RPM** (bus silent, or no ECU) | **Engine running** with the supply at 13.2V or more for 3 s. **Parked** below that, or below the cutoff. |
+| **No fresh RPM** (bus silent, or no ECU) | **Engine running** with the supply at 13.2V or more for 3 s. **Parked** below that. |
 | Neither (no supply reading yet) | **Unknown** |
 
-The console logs each change as `Vehicle: …`, and the status line and `D` report show it. RPM overrides the supply voltage whenever it's fresh. That matters on cars with intelligent alternator control, whose supply can sit at 12.4–12.8V with the engine running: voltage alone would call that parked. Voltage is the fallback for when the device can't reach an ECU, which includes every parked car.
-
-### Sleep and the cutoff
-
-The device goes into ESP32-C6 deep sleep with a timer wake. Each wake runs a quick check and either goes straight back to sleep or carries on into a full boot. The times and voltages below are placeholders in `Config.h` until the car's voltage through a drive and after shutdown has been logged.
-
-**When it sleeps.** The power job decides, every 100 ms, in every state:
-
-- **Parked:** no fresh RPM, the supply below the engine-running level (13.2V), and no CAN frame for 10 s, all held continuously for 5 minutes. A connected client doesn't keep the device awake: a phone left in the car would otherwise hold it at full current indefinitely.
-- **Low-voltage cutoff:** the supply below 11.8V for 5 s, timed by the sleep logic itself so it applies straight after boot too (a boot during a cranking dip, or while a supply ramps up, doesn't sleep on its first reading). It sleeps without the 5-minute hold or a silent bus, unless fresh RPM says the engine is running: with the engine running, the device's few milliamps don't matter next to the car's own load (a failing alternator, say), and logging continues.
-- **Not in the first 30 s after the supply arrives**, at power-up or when switched on with USB already connected. The supply level lags the voltage by its hold times, so after 0V on USB it can still say "below cutoff" for a few seconds at 14V, and the car's voltage may still be ramping.
-- **Never on USB power alone.** Below 6V the regulator can't run the XIAO, so the device must be on USB with no 12V connected: there's no battery to protect, and it stays awake for a bench session or a flash. A wake check that reads below 6V boots fully, and the D report says `Sleep: off - supply below 6V, running from USB`.
-- **Not while `W` is on.** The console's `W` keeps the device awake until `W` again or a restart, so a bench session with a laptop attached isn't interrupted. It's off at every boot.
-
-Going to sleep logs a `Sleep:` line, stops the CAN controller (the transceiver stays silent), turns off the LED and BLE, and sleeps for the check interval: **30 s** when parked, **10 minutes** after the cutoff.
-
-**The wake check.** Every timer wake is a fresh boot, but before the console, BLE or the boot log, it takes an averaged supply reading and listens on the bus for 150 ms at 500 kbit/s and then 250 kbit/s. It never transmits, so a parked car sees nothing from the device, and a gatewayed car can't be kept awake by probes. It boots fully if any of these hold:
-
-- **CAN traffic** was heard.
-- **The supply is at or above 13.2V.**
-- **The supply has risen 0.3V or more above the lowest wake-check reading since the device went to sleep:** the alternator has started charging. This catches a gatewayed car with intelligent alternator control, which can run at 12.4–12.8V with a silent OBD bus and so look parked. The baseline is the lowest reading, so a battery's surface charge decaying after a drive never looks like a rise.
-- **The supply is below 6V:** no 12V, so the device is on USB (see above).
-
-Otherwise it sleeps again. A full boot after a wake logs `Sleep: woke after N checks …` with the reason, and from then on behaves like any boot. That includes gateway probes: a probe is useful exactly when a check has seen signs the car is awake, as with a gatewayed car whose supply has risen.
-
-**A check reads higher than the awake device.** On the bench, a check read 0.05–0.15V above the awake reading at the same supply, most likely because the awake device draws more (BLE on), which shifts the reading. Two things allow for it:
-
-- **The rise rule compares check readings only.** The first check after going to sleep sets the baseline; the awake reading isn't used. The cost: a car started before the first check, within 30 s of sleeping, can wake the device only by reaching 13.2V, not by the rise rule.
-- **The check's other levels are raised by `kWakeCheckOffsetV`** (0.10V to start, in `Config.h`), so 13.2V, the 11.8V cutoff and the 12.1V recovery mean the same voltages asleep as awake. The offset is per board: with the supply unchanged, it's the D report's "checks read" minus "slept at".
-
-**The cutoff's hysteresis.** Asleep for the cutoff, the device checks every 10 minutes and wakes fully only for traffic or 13.2V. It goes back to the 30 s parked interval only once the supply is above 12.1V, so a battery hovering at the cutoff, with ADC noise of about ±0.1V, can't flip it between the two. A parked device whose battery falls below 11.8V moves to the cutoff interval at its next check.
-
-- CAN RX (GPIO18) isn't one of the C6's low-power GPIOs, so CAN traffic can't wake the chip directly. The timer wake is the only way back.
-- Sleep isn't a [run state](#run-states) the device stays in: like a restart, it leaves the run, and waking is a fresh boot.
-
-**Long-term parking is J3 off, or the device unplugged.** Sleep keeps the draw down between drives and runs, but it isn't relied on to look after a battery for weeks, so the sleep current (regulator, divider, XIAO deep sleep, and the CAN Pal, whose supply stays on) hasn't been measured and doesn't set any of the values above. Measuring it on the real board is optional; it would matter only if the device were ever meant to stay plugged in and switched on while parked for long periods.
+The console logs each change as `Vehicle: …`, and the status line and `D` report show it, which gives an event log an easy timeline of a start and a switch-off. RPM overrides the supply voltage whenever it's fresh. That matters on cars with intelligent alternator control, whose supply can sit at 12.4–12.8V with the engine running: voltage alone would call that parked. And the M2's supply stays above 13.2V for 15–20 s after a switch-off, so voltage alone calls it running a little longer than it is. Nothing acts on the activity: it's for reading.
 
 ---
 
@@ -311,7 +276,7 @@ Otherwise it sleeps again. A full boot after a wake logs `Sleep: woke after N ch
 |---|---|---|
 | `can` | 1 ms | Drains TWAI RX. Waiting: checks the bit rate, makes gateway probes, runs ECU discovery. Polling: matches replies, times out the request in flight, sends the next, and notices the car going quiet. |
 | `emit` | 1 / emit rate (33 ms at 30 Hz) | Encodes a Gnimu frame from the latest values and notifies, if a client is subscribed. |
-| `power` | 100 ms | Reads the supply ADC, filters it, feeds the probe policy, logs supply and vehicle-activity changes, and decides when to [sleep](#sleep-and-the-cutoff). |
+| `power` | 100 ms | Reads the supply ADC, filters it, and logs supply and vehicle-activity changes. |
 | `ble` | 10 ms | BLE housekeeping. |
 | `led` | 25 ms | Status LED. |
 | `console` | 10 ms | Commands and the status line. |
@@ -322,9 +287,9 @@ Table order is priority, as in Gnimu: draining the bus comes first.
 
 ## Console and diagnostics
 
-Same port, baud and commands as Gnimu: `D` report, `C` clear counters, `V` version and config, `L` status line, a number *n* for that many status lines (`0` stops them), `R` restart. Plus `P`, which prints the BLE protocol setup, `W`, which keeps the device awake (no sleep) until `W` again or a restart, and `E`, which prints the event log (`E n` for the last *n* events). Commands may be typed in lower case. The boot log ends with this list, marking `C`, `L`, `R` and `W` as USB only, since the boot log is also read over BLE, where they're refused.
+Same port, baud and commands as Gnimu: `D` report, `C` clear counters, `V` version and config, `L` status line, a number *n* for that many status lines (`0` stops them), `R` restart. Plus `P`, which prints the BLE protocol setup, and `E`, which prints the event log (`E n` for the last *n* events). Commands may be typed in lower case. The boot log ends with this list, marking `C`, `L` and `R` as USB only, since the boot log is also read over BLE, where they're refused.
 
-**The event log.** Every console log line is also kept, stamped with the uptime it was logged at: the first 2 KB of lines after each boot (the boot sequence, kept whole), then a rolling 16 KB of the most recent, oldest dropped first, with a count of what was dropped. A line repeated straight after itself is kept once with a count, so a retry loop doesn't fill the log. It lives in RAM, so a restart or a wake from deep sleep starts it afresh.
+**The event log.** Every console log line is also kept, stamped with the uptime it was logged at: the first 2 KB of lines after each boot (the boot sequence, kept whole), then a rolling 16 KB of the most recent, oldest dropped first, with a count of what was dropped. A line repeated straight after itself is kept once with a count, so a retry loop doesn't fill the log. It lives in RAM, so a restart or a power cycle starts it afresh.
 
 **The console over BLE.** The [Console characteristic](ble-protocol.md#console) carries the report commands (`D`, `E`, `E n`, `V`, `P`, and a number for status lines) to a phone, with replies as notifications ending in `0x04`, each starting with a `> ` line that names the command it answers. Commands that change the device are refused over BLE. A command that arrives while a reply is going out is answered `busy`, naming it, once that reply has finished (`core/ConsoleReply.h`'s `ConsoleGate`). A written command is handed from the BLE host's task to the loop, which runs it through the same parser as the USB console; the reply goes out one notification per `ble` job run, behind the frames, and is dropped if the client disconnects. A status line armed from BLE shares its once-a-second timing with the USB one.
 
@@ -335,9 +300,9 @@ Boot log in the same style:
 ```
 BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
-Config: hardware 12v, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at 12.40V
+Config: hardware 12v, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
 Config: BLE "Gnimu-CAN 0301821570", Gnimu frame v1, 140 bytes at 30 Hz
-Config: supply calibration 1.028, engine running 13.20V, cutoff 11.80V
+Config: supply calibration 1.028, engine running 13.20V
 Gnimu-CAN starting
 Reset: power-on
 Watchdog: 5000 ms ✅
@@ -345,14 +310,14 @@ Supply: 14.20V, engine running
 CAN: controller started, listen-only ✅
 CAN: traffic at 500 kbit/s ✅
 BLE: advertising as "Gnimu-CAN 0301821570" ✅
-Job can: every 10000 us, budget 2000 us
+Job can: every 1000 us, budget 1000 us
 ...
 Waiting for vehicle.
 Commands, each ended by Enter:
   D report, E event log (E n: the last n), V version, P protocol
   A number 0-3600: that many status lines, one a second; 0 stops
   USB only: C clear counters, L status on/off (up to 3600 lines),
-  R restart, W stay awake on/off
+  R restart
 OBD: answered: 0x7E8, 0x7E9
 OBD: ECU 0x7E8 chosen, polling via 0x7E0 ✅
 OBD: PID 0C RPM supported ✅
@@ -360,7 +325,7 @@ OBD: PID 11 Throttle supported ✅
 Vehicle: engine running
 ```
 
-The `D` report keeps every line below its job table within 73 columns, for a phone, continuing longer ones on an indented second line. It adds CAN and OBD lines to Gnimu's job table: bus state and error counters, the ECU being polled and every ECU that answered discovery, and for each channel its latest value with its request, reply and timeout counts, or that the ECU supports none of the polled PIDs, then the [vehicle activity](#vehicle-activity), and a `Sleep:` line: whether the parked conditions hold and for how long, that `W` is keeping it awake, or that it's on USB alone, and how many times it has slept since power-up. After a wake, a second `Sleep:` line gives the reason, the number of checks, the voltage it went to sleep at and the range the checks read. The status line shows the state, the supply voltage, `CAN: off, no 12V` on USB alone, each channel's value and reply rate (replies per second since the previous line), the vehicle activity, and the subscribed client's packet rate.
+The `D` report keeps every line below its job table within 73 columns, for a phone, continuing longer ones on an indented second line. It adds CAN and OBD lines to Gnimu's job table: bus state and error counters, the ECU being polled and every ECU that answered discovery, and for each channel its latest value with its request, reply and timeout counts, or that the ECU supports none of the polled PIDs, then the [vehicle activity](#vehicle-activity). The status line shows the state, the supply voltage, `CAN: off, no 12V` on USB alone, each channel's value and reply rate (replies per second since the previous line), the vehicle activity, and the subscribed client's packet rate.
 
 The status LED is the XIAO's single yellow LED, so it shows patterns only, like Gnimu's ESP32 build:
 
@@ -375,26 +340,24 @@ The status LED is the XIAO's single yellow LED, so it shows patterns only, like 
 
 ## Testing
 
-- **Host tests** (`tests/run.sh`) for `core/`: the scheduler, rate tracking, device ID, console input, the supply monitor, the state machine, the LED patterns, the report, status-line and JSON text, OBD request encoding and reply parsing (including the malformed and wrong-ECU cases), the probe policy and two-frame probe, the bus search (including the bench-found probe cases), discovery (including the transmission answering first), the support bitmaps' log lines, the poller (one in flight, timeouts, support bitmaps and keeping them for the log, second-choice PIDs, negative responses, silent channels, the request cap, rate shares), multi-PID polling (the request and flow control frames, splitting replies in any order and rejecting the malformed ones, receiving replies of several frames and losing the ones out of sequence, the schedule built from the real channel table, the cycle, flow control to the physical address, telling a reply that stops after its first frame from one that times out part-way, not falling back when the car has only gone quiet, PIDs left out, late cycles, a full request carrying over, failures and the fall back to one PID per request), the decoders against example replies (and their PIDs against the frame spec), the event log (boot and rolling areas, repeats, the last n), the BLE Console reply (chunks, the end byte, resending, the echo line on every kind of reply, `busy` naming the right command, the largest replies fitting), the D report's line width, vehicle activity, and the sleep policy and wake check. Each runs plain and under AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Host tests** (`tests/run.sh`) for `core/`: the scheduler, rate tracking, device ID, console input, the supply monitor, the state machine, the LED patterns, the report, status-line and JSON text, OBD request encoding and reply parsing (including the malformed and wrong-ECU cases), the probe policy and two-frame probe, the bus search (including the bench-found probe cases), discovery (including the transmission answering first), the support bitmaps' log lines, the poller (one in flight, timeouts, support bitmaps and keeping them for the log, second-choice PIDs, negative responses, silent channels, the request cap, rate shares), multi-PID polling (the request and flow control frames, splitting replies in any order and rejecting the malformed ones, receiving replies of several frames and losing the ones out of sequence, the schedule built from the real channel table, the cycle, flow control to the physical address, telling a reply that stops after its first frame from one that times out part-way, not falling back when the car has only gone quiet or the engine has stopped, whatever the failures, PIDs left out, late cycles, a full request carrying over, failures and the fall back to one PID per request), the decoders against example replies (and their PIDs against the frame spec), the event log (boot and rolling areas, repeats, the last n), the BLE Console reply (chunks, the end byte, resending, the echo line on every kind of reply, `busy` naming the right command, the largest replies fitting), the D report's line width, vehicle activity. Each runs plain and under AddressSanitizer and UndefinedBehaviorSanitizer.
 - **Build checks** with warnings as errors in the project's own code, as in Gnimu.
-- **On hardware**: everything on the [bench rig](#bench-rig), then the car itself: the bit-rate check or gateway probe, poll throughput, sleep and wake timings, and timing under load from the diagnostics job table ([car-test.md](car-test.md)).
+- **On hardware**: everything on the [bench rig](#bench-rig), then the car itself: the bit-rate check or gateway probe, poll throughput, and timing under load from the diagnostics job table ([car-test.md](car-test.md)).
 
 ### Bench rig
 
 Two breadboards, joined by a CAN_H/CAN_L/GND pair:
 
-- **Device:** a XIAO ESP32C6 and a CAN Pal wired as on the 12V carrier, with R1 on `CAN_SILENT` and the ÷11 divider on A0. An adjustable bench supply (0–30V) on the 12V input powers it through the buck regulator and plays the car's voltage: about 12.4V parked, about 14.2V engine running, below 11.8V for the low-voltage cutoff, and anything in between to test the transitions. Set its current limit to about 150–200 mA. Keep below about 16V if the TVS diode (D1) is fitted, since it starts conducting around 17V. Keep the Schottky diode (D2) between the regulator and the XIAO's 5V pin: the USB cable for the console will be plugged in at the same time.
+- **Device:** a XIAO ESP32C6 and a CAN Pal wired as on the 12V carrier, with R1 on `CAN_SILENT` and the ÷11 divider on A0. An adjustable bench supply (0–30V) on the 12V input powers it through the buck regulator and plays the car's voltage: about 12.4V parked, about 14.2V engine running, and anything in between to test the transitions. Set its current limit to about 150–200 mA. Keep below about 16V if the TVS diode (D1) is fitted, since it starts conducting around 17V. Keep the Schottky diode (D2) between the regulator and the XIAO's 5V pin: the USB cable for the console will be plugged in at the same time.
 
   **Connect USB before turning the supply on.** The XIAO's 5V pin is the USB connector's VBUS line, so with the supply on, about 4.8V sits on VBUS before a cable is attached. A USB-C host (such as a MacBook) checks that VBUS is at 0V before it attaches, sees the voltage, and doesn't enumerate the board. In the other order it attaches normally and stays attached. A USB-A port or hub doesn't make that check. The same applies to the 12V carrier if a USB-C cable is plugged into a board already running from the car. CAN runs only once the supply is on: on USB alone the device keeps CAN off, so a fake ECU test needs the bench supply.
 - **Fake ECU:** a second XIAO ESP32C6 and CAN Pal running a small sketch (`tools/fake_ecu/`) that answers Mode 01 requests on `0x7E8` with changing RPM and throttle values. It has settings for a reply delay, so it can stand in for slow or fast ECUs, for staying silent until asked, like a gatewayed port, for a transmission ECU that answers first without RPM or throttle (`SECOND`), for supporting neither RPM nor throttle (`HIDE`), and for chattering without answering OBD at all (`MUTE`). It answers one PID per request only, so with it the device's multi-PID requests time out and it falls back to one PID per request after 3. If its controller goes bus-off (it can, when its bit rate is changed while the device is still active at the old one), it restarts it by itself. It runs from the USB-C or from the 5V supply from the Gnimu-CAN breadboard that has an in-line Schottky diode (a 1N5819, like D2), so it's safe to have its USB cable plugged in too. It has no voltage divider or buck regulator.
 - **Termination:** both CAN Pals' termination switches **on** for the bench, so the bus has a 120Ω end on each side as a car does. Both must be **off** before either is used in a car.
 
-Without the fake ECU, the device alone still exercises boot, states, voltage sense, BLE and, with the supply at or above the 12.4V probe threshold, the gateway probe's failure path (no node to acknowledge it). With it, the whole OBD path can be tested: discovery, the gateway probe's success path, polling rates and the diagnostics.
+Without the fake ECU, the device alone still exercises boot, states, voltage sense, BLE and the gateway probe's failure path (no node to acknowledge it). With it, the whole OBD path can be tested: discovery, the gateway probe's success path, polling rates and the diagnostics.
 
 ---
 
 ## Open questions
 
-1. **Sleep thresholds and wake interval.** Tuned from the car's logged voltage, through a drive and after shutdown (question 3). Not from the sleep current: long-term parking is J3 off or the device unplugged.
-2. **Gateway probes on a timer wake.** *Settled:* a wake check only listens. A full boot, which can probe, follows only when the check sees traffic, 13.2V, or a 0.3V rise since sleeping. A parked M2 at 12.6V sees no frames from a sleeping device.
-3. **Supply voltage through a drive and after shutdown.** The M2's first readings, at the battery posts, were 12.6V parked and 15.1–15.15V in the first 4 minutes after a cold start: the charging phase. Still needed: the low phase of intelligent alternator control while cruising, which the 12.4V probe threshold and the RPM override are built for, and the surface-charge decay after switching off, which decides how soon voltage alone stops saying "engine running". The device's own status line (`L`) can log both on the first car test. Its reading is at OBD pin 16, after the car's wiring and fuse, so it may sit slightly below the battery-post figures.
+1. **Supply voltage through a drive and after shutdown.** The M2's first readings, at the battery posts, were 12.6V parked and 15.1–15.15V in the first 4 minutes after a cold start: the charging phase. After a switch-off its supply stayed above 13.2V for 15–20 s, and after a restart its alternator took about 11 s to reach it. Still needed: the low phase of intelligent alternator control while cruising, which the RPM override is built for. Only the vehicle activity depends on these, and only when RPM isn't fresh. The device's reading is at OBD pin 16, after the car's wiring and fuse, so it may sit slightly below the battery-post figures.

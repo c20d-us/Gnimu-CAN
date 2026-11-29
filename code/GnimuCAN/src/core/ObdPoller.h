@@ -48,7 +48,7 @@ enum class BundleFault : uint8_t {
 inline const char* bundleFaultText(BundleFault f) {
   switch (f) {
     case BundleFault::Timeout:
-      return "no reply in time, though one PID alone is answered";
+      return "no reply in time";
     case BundleFault::NoRest:
       return "nothing after flow control";
     case BundleFault::Malformed:
@@ -105,9 +105,10 @@ struct PollChannel {
 
 // Polls Mode 01 PIDs one request at a time (docs/architecture.md, Polling):
 // sends the next request only once the last one has been answered or has
-// timed out. Before polling channels above PID 0x20, it reads the support
-// bitmaps that cover them (PIDs 0x20, 0x40, 0x60), each only when the one
-// before says it exists. Replies count only from the polled ECU.
+// timed out. Before polling, it reads every later support bitmap the ECU
+// has (PIDs 0x20, 0x40, ... 0xE0), each only when the one before says it
+// exists: they settle the channels above 0x20, and the log shows them all.
+// Replies count only from the polled ECU.
 //
 // Once every channel's support is known and the ECU has answered, it asks
 // for several PIDs per request, on a fixed schedule: one request every
@@ -118,12 +119,13 @@ struct PollChannel {
 // that channel only. A request that times out, a reply that doesn't parse
 // exactly, or "not supported" counts against multi-PID polling; after
 // fallBackAfter in a row, it asks for one PID per request for the rest of
-// the session (takeFellBack). When those were all timeouts, the ECU may be
-// going quiet (the car switching off), so it first asks for one PID alone,
-// the check channel (RPM): unanswered, it carries on as it was, and the car
-// is found gone once nothing has answered for a while. Answered, the caller
-// decides (checkAnswered, settleCheck): with the engine running, the ECU
-// doesn't take multi-PID requests, so it falls back; with it stopped, the
+// the session (takeFellBack). Whatever the failures were, the ECU may be
+// going quiet (the car switching off, perhaps part-way through a reply), so
+// it first asks for one PID alone, the check channel (RPM): unanswered, it
+// carries on as it was, and the car is found gone once nothing has answered
+// for a while. Answered, the caller decides (checkAnswered, settleCheck):
+// with the engine running, the ECU doesn't take multi-PID requests, so it
+// falls back, giving the last failure as the reason; with it stopped, the
 // car is likely shutting down, so it carries on. Each session starts with
 // multi-PID requests again.
 //
@@ -146,7 +148,6 @@ class ObdPoller {
       ch_[i].targetPeriodMs = channels[i].periodMs;
       length_[i] = channels[i].length;
       own_[i] = channels[i];
-      if (channels[i].periodMs > 0 && channels[i].pid > maxPid_) maxPid_ = channels[i].pid;
     }
   }
 
@@ -156,7 +157,6 @@ class ObdPoller {
   void setAlternate(size_t i, uint8_t pid, uint8_t length) {
     if (i >= N) return;
     alt_[i] = {pid, own_[i].periodMs, length};
-    if (own_[i].periodMs > 0 && pid > maxPid_) maxPid_ = pid;
   }
 
   // A new vehicle session: the ECU's physical request ID, its PID 0x00
@@ -168,7 +168,6 @@ class ObdPoller {
     bundling_ = c_.maxPerRequest > 1;
     scheduled_ = startedBundling_ = fellBack_ = flowControl_ = confirming_ = false;
     checkAnswered_ = false;
-    onlyTimeouts_ = true;
     bundle_ = BundleStats();
     laterRead_ = 0;
     bundleFailuresInRow_ = 0;
@@ -305,7 +304,6 @@ class ObdPoller {
       // refused multi-PID requests. Carry on as before.
       confirming_ = false;
       bundleFailuresInRow_ = 0;
-      onlyTimeouts_ = true;
       return;
     }
     if (!askEveryone_ && !answered_ && ++timeoutsInRow_ >= c_.askEveryoneAfter) {
@@ -344,6 +342,7 @@ class ObdPoller {
 
   // Every channel's support is known: no bitmap still to read.
   bool supportKnown() const {
+    if (nextBitmap_ != 0) return false;  // the log gives every bitmap read
     for (size_t i = 0; i < N; i++)
       if (ch_[i].state == ChannelState::Unknown) return false;
     return true;
@@ -396,12 +395,11 @@ class ObdPoller {
     if (!checkAnswered_) return;
     checkAnswered_ = false;
     if (engineRunning) {
-      fallBack(BundleFault::Timeout);
+      fallBack(lastFault_);
       return;
     }
     confirming_ = false;
     bundleFailuresInRow_ = 0;
-    onlyTimeouts_ = true;
   }
 
   // True once, when multi-PID polling has stopped for the session.
@@ -435,7 +433,7 @@ class ObdPoller {
       resolve(i, false);
     }
     const uint32_t nextBase = base + 0x20u;
-    if (maxPid_ > nextBase && nextBase < 0x100 && obd2::pidSupported(bitmap, 0x20)) {
+    if (nextBase < 0x100 && obd2::pidSupported(bitmap, 0x20)) {
       nextBitmap_ = static_cast<uint8_t>(nextBase);
     } else {
       endBitmaps();
@@ -502,7 +500,6 @@ class ObdPoller {
   void bundleReplied(const uint8_t* payload, const uint8_t* lengths, const uint8_t* offsets, uint32_t replyMs,
                      uint32_t nowMs) {
     bundleFailuresInRow_ = 0;
-    onlyTimeouts_ = true;
     bundle_.replies++;
     for (size_t j = 0; j < bundleCount_; j++) {
       PollChannel& c = ch_[bundleIndex_[j]];
@@ -524,13 +521,9 @@ class ObdPoller {
     inFlight_ = false;
     bundleCount_ = 0;
     bundle_.failures++;
-    if (fault != BundleFault::Timeout) onlyTimeouts_ = false;
+    lastFault_ = fault;
     if (++bundleFailuresInRow_ < c_.fallBackAfter) return;
-    if (onlyTimeouts_) {
-      confirming_ = true;  // ask for one PID alone before deciding
-      return;
-    }
-    fallBack(fault);
+    confirming_ = true;  // ask for one PID alone before deciding
   }
 
   void fallBack(BundleFault fault) {
@@ -552,7 +545,7 @@ class ObdPoller {
     for (size_t i = 0; i < N && pick == N; i++)
       if (scheduledChannel(i)) pick = i;
     if (pick == N) {
-      fallBack(BundleFault::Timeout);  // nothing on the schedule to ask for
+      fallBack(lastFault_);  // nothing on the schedule to ask for
       return false;
     }
     ch_[pick].requests++;
@@ -694,7 +687,7 @@ class ObdPoller {
   bool fellBack_ = false;
   bool flowControl_ = false;  // a first frame came: flow control to send
   uint8_t bundleFailuresInRow_ = 0;
-  bool onlyTimeouts_ = true;  // ... and all of them timeouts
+  BundleFault lastFault_ = BundleFault::None;  // ... the last of them
   bool confirming_ = false;   // asking one PID alone before falling back
   bool checkAnswered_ = false;  // ... answered: waiting for settleCheck()
   size_t checkChannel_ = N;
@@ -706,7 +699,6 @@ class ObdPoller {
   size_t bundleIndex_[obd2::kMaxPidsPerRequest] = {};
   size_t bundleCount_ = 0;    // channels in the multi-PID request in flight; 0: none
   Rx rx_;
-  uint8_t maxPid_ = 0;  // the highest PID with a period: how many bitmaps to read
   uint8_t nextBitmap_ = 0;  // the support bitmap to ask for next; 0 = none
   uint32_t requestId_ = obd2::kFunctionalRequestId;
   bool askEveryone_ = false;

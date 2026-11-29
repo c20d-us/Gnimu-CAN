@@ -13,7 +13,6 @@ enum class SupplyLevel : uint8_t {
   Unknown,        // no reading yet
   Parked,         // below the engine-running threshold
   EngineRunning,  // the alternator is charging
-  BelowCutoff,    // low enough to protect the car's battery
 };
 
 inline const char* supplyLevelName(SupplyLevel l) {
@@ -24,8 +23,6 @@ inline const char* supplyLevelName(SupplyLevel l) {
       return "parked";
     case SupplyLevel::EngineRunning:
       return "engine running";
-    case SupplyLevel::BelowCutoff:
-      return "below cutoff";
   }
   return "unknown";
 }
@@ -35,9 +32,7 @@ struct SupplyConfig {
   float calibration;      // measured: true supply / reported supply
   float emaAlpha;         // smoothing per sample, (0, 1]; 1 = none
   float engineRunningV;   // at or above: engine running
-  float cutoffV;          // below: the low-voltage cutoff
-  uint32_t runningHoldMs; // how long a level must hold before it counts
-  uint32_t cutoffHoldMs;
+  uint32_t holdMs;        // how long a level must hold before it counts
 };
 
 struct SupplyStatus {
@@ -62,9 +57,7 @@ class SupplyMonitor {
       status_.volts += c_.emaAlpha * (v - status_.volts);
     }
 
-    const SupplyLevel raw = status_.volts < c_.cutoffV          ? SupplyLevel::BelowCutoff
-                            : status_.volts >= c_.engineRunningV ? SupplyLevel::EngineRunning
-                                                                 : SupplyLevel::Parked;
+    const SupplyLevel raw = status_.volts >= c_.engineRunningV ? SupplyLevel::EngineRunning : SupplyLevel::Parked;
     if (status_.level == SupplyLevel::Unknown) {
       // The first reading decides at once: boot needs a level to start from.
       status_.level = raw;
@@ -75,8 +68,7 @@ class SupplyMonitor {
       candidate_ = raw;
       candidateSinceMs_ = nowMs;
     }
-    const uint32_t hold = raw == SupplyLevel::BelowCutoff ? c_.cutoffHoldMs : c_.runningHoldMs;
-    if (raw != status_.level && nowMs - candidateSinceMs_ >= hold) status_.level = raw;
+    if (raw != status_.level && nowMs - candidateSinceMs_ >= c_.holdMs) status_.level = raw;
   }
 
   const SupplyStatus& status() const { return status_; }

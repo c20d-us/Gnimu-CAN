@@ -34,37 +34,29 @@ inline const char* probeResultText(ProbeResult r) {
 }
 
 struct ProbeConfig {
-  float minV;           // supply at or above this ...
-  uint32_t holdMs;      // ... for this long, with the bus silent, allows a probe
   uint32_t intervalMs;  // between probes
 };
 
-// When to make a gateway probe: a silent bus with the supply high enough that
-// the car may be on behind a gateway. One single frame every intervalMs for
-// as long as that lasts, with no cap, so a car started at any time is found.
-// A parked car that never answers sees one frame every intervalMs until the
-// device sleeps; its wake checks only listen.
+// When to make a gateway probe: a silent bus, where the car may be on behind
+// a gateway. One single frame every intervalMs for as long as the bus stays
+// silent, with no cap, so a car started at any time is found. A parked car
+// that never answers sees one frame every intervalMs for as long as the
+// device is on: it's meant to be switched off or unplugged when not in use.
 class ProbePolicy {
  public:
   explicit ProbePolicy(const ProbeConfig& c) : c_(c) {}
 
-  // Every supply reading.
-  void supply(bool valid, float volts, uint32_t nowMs) {
-    const bool high = valid && volts >= c_.minV;
-    if (high && !high_) highSinceMs_ = nowMs;
-    high_ = high;
-  }
-
   // True when a probe should go now.
   bool due(bool busSilent, uint32_t nowMs) const {
-    if (!busSilent || !high_) return false;
-    if (nowMs - highSinceMs_ < c_.holdMs) return false;
+    if (!busSilent) return false;
     return attempts_ == 0 || nowMs - lastMs_ >= c_.intervalMs;
   }
 
-  void record(ProbeResult r, uint32_t nowMs) {
+  // A probe's result; sentMs is when it went, so probes go every intervalMs
+  // however long each waited for a reply.
+  void record(ProbeResult r, uint32_t sentMs) {
     attempts_++;
-    lastMs_ = nowMs;
+    lastMs_ = sentMs;
     last_ = r;
   }
 
@@ -81,8 +73,6 @@ class ProbePolicy {
 
  private:
   ProbeConfig c_;
-  bool high_ = false;
-  uint32_t highSinceMs_ = 0;
   uint32_t attempts_ = 0;
   uint32_t lastMs_ = 0;
   ProbeResult last_ = ProbeResult::None;

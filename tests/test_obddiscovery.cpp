@@ -4,8 +4,7 @@
 
 // OBD discovery: every reply to one request is collected for P2, then the ECU
 // to poll is chosen (0x7E8 first, then the most capable ECU supporting a
-// wanted PID), and a round with nothing chosen backs off: every 5 s at
-// first, then once a minute.
+// wanted PID), and a round with nothing chosen asks again 5 s later.
 
 #include <assert.h>
 #include <stdio.h>
@@ -15,9 +14,9 @@
 
 using namespace gnimu;
 
-// Every 5 s for 3 tries, then every 60 s (shortened from the firmware's 60
-// fast tries).
-static const ObdDiscoveryConfig kConfig = {50, {5000, 3, 60000}};
+// Replies collected for 50 ms; a round with nothing chosen asks again 5 s
+// later.
+static const ObdDiscoveryConfig kConfig = {50, 5000};
 static const uint8_t kWanted[] = {0x0C, 0x11};  // RPM, then throttle
 
 // PID 0x00 support bitmaps (top bit PID 0x01).
@@ -81,7 +80,7 @@ static void testSingleEngineReply() {
   assert(c.chosen && c.ecu == 0 && c.answered == 0x01 && d.failures() == 0);
 }
 
-// Nothing pollable: ask again after the backoff, not never.
+// Nothing pollable: ask again 5 s later, not never.
 static void testNothingToPollBacksOffAndAsksAgain() {
   ObdDiscovery d(kConfig);
   d.restart(0);
@@ -96,17 +95,18 @@ static void testNothingToPollBacksOffAndAsksAgain() {
   assert(c.chosen && c.ecu == 0 && d.failures() == 0);
 }
 
-static void testNoReplyBacksOffLikeBefore() {
+// A bus nobody answers: asked every 5 s, however long it goes on.
+static void testNoReplyAsksEvery5s() {
   ObdDiscovery d(kConfig);
   d.restart(1000);
   uint32_t t = 1000;
-  const uint32_t waits[] = {5000, 5000, 5000, 60000, 60000, 60000, 60000, 60000};
-  for (uint32_t w : waits) {
+  for (int i = 0; i < 100; i++) {
     const EcuChoice c = discoveryRound(d, t, [](ObdDiscovery&) {});
-    assert(!c.chosen && c.answered == 0 && d.retryInMs() == w);
-    t += 50 + w;
+    assert(!c.chosen && c.answered == 0 && d.retryInMs() == 5000);
+    assert(!d.due(t + 50 + 4999) && d.due(t + 50 + 5000));
+    t += 50 + 5000;
   }
-  assert(d.failures() == 8);
+  assert(d.failures() == 100);
   d.restart(t + 7);  // traffic confirmed again: from the start
   assert(d.due(t + 7) && d.failures() == 0);
 }
@@ -130,28 +130,14 @@ static void testResponseIdText() {
   assert(buf[0] == '\0');
 }
 
-// Discovery on a bus nobody answers: every 5 s for 5 minutes, then once a
-// minute.
-static void testDiscoveryBackoff() {
-  const DiscoveryBackoff b = {5000, 60, 60000};
-  assert(discoveryRetryMs(b, 1) == 5000 && discoveryRetryMs(b, 60) == 5000);
-  assert(discoveryRetryMs(b, 61) == 60000 && discoveryRetryMs(b, 1000000) == 60000);
-  // An hour of a bus that never answers: 60 in the first 5 minutes, then 55
-  // more, not 720.
-  uint32_t t = 0, n = 0;
-  while (t < 3600000) t += discoveryRetryMs(b, ++n);
-  assert(n == 115);
-}
-
 int main() {
-  testDiscoveryBackoff();
   testTransmissionFirstStillPicksTheEngine();
   testOnlyAnotherEcuHasRpm();
   testMostCapableWinsAmongRpmEcus();
   testThrottleOnlyIsStillPolled();
   testSingleEngineReply();
   testNothingToPollBacksOffAndAsksAgain();
-  testNoReplyBacksOffLikeBefore();
+  testNoReplyAsksEvery5s();
   testRepliesOutsideTheRoundAreIgnored();
   testResponseIdText();
   printf("test_obddiscovery: ok\n");

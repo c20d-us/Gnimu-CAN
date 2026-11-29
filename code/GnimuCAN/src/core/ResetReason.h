@@ -22,7 +22,6 @@ enum class ResetCause : uint8_t {
   Pin,
   Panic,  // crash
   Usb,    // reset over USB (by an upload or a terminal)
-  WakeDeepSleep,
   Unknown,
 };
 
@@ -42,8 +41,6 @@ inline const char* resetCauseText(ResetCause c) {
       return "crash";
     case ResetCause::Usb:
       return "USB";
-    case ResetCause::WakeDeepSleep:
-      return "wake from deep sleep";
     case ResetCause::Unknown:
       break;
   }

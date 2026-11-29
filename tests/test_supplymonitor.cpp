@@ -14,7 +14,7 @@ namespace {
 
 // The 12V carrier's divider and thresholds, no calibration or smoothing, so
 // each test controls exactly what the monitor sees.
-SupplyConfig plain() { return {11.0f, 1.0f, 1.0f, 13.2f, 11.8f, 3000, 5000}; }
+SupplyConfig plain() { return {11.0f, 1.0f, 1.0f, 13.2f, 3000}; }
 
 // Pin millivolts for a supply voltage through the ÷11 divider.
 uint32_t pinMv(float supplyV) { return static_cast<uint32_t>(supplyV / 11.0f * 1000.0f + 0.5f); }
@@ -63,14 +63,11 @@ static void testDipRestartsTheHold() {
   assert(m.status().level == SupplyLevel::EngineRunning);
 }
 
-static void testCutoffUsesItsOwnHold() {
+// A low battery is just parked: there's no cutoff level.
+static void testLowSupplyIsParked() {
   SupplyMonitor m(plain());
-  m.addSample(pinMv(12.2f), 0);
-  m.addSample(pinMv(11.5f), 1000);
-  m.addSample(pinMv(11.5f), 5900);
+  m.addSample(pinMv(11.0f), 0);
   assert(m.status().level == SupplyLevel::Parked);
-  m.addSample(pinMv(11.5f), 6000);
-  assert(m.status().level == SupplyLevel::BelowCutoff);
 }
 
 static void testSmoothingFollowsGradually() {
@@ -87,7 +84,7 @@ int main() {
   testCalibrationScales();
   testLevelChangesOnlyAfterHold();
   testDipRestartsTheHold();
-  testCutoffUsesItsOwnHold();
+  testLowSupplyIsParked();
   testSmoothingFollowsGradually();
   printf("test_supplymonitor: ok\n");
   return 0;

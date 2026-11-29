@@ -11,28 +11,9 @@
 
 namespace gnimu {
 
-// How long to wait before asking for an ECU again, on a bus with traffic
-// where none has answered (docs/architecture.md, Bring-up). Two steps: often
-// at first, while someone getting into the car (the bus woken by the door or
-// the device plugged in) is likely to start it soon; then rarely, so a bus
-// that chatters without ever answering OBD (modules awake in a parked car,
-// or a car that answers only on 29-bit IDs) sees a request a minute, not one
-// every few seconds. The count starts over when the bus goes quiet or the
-// car is lost (restart()).
-struct DiscoveryBackoff {
-  uint32_t fastMs;     // between the first tries
-  uint32_t fastTries;  // ... this many of them
-  uint32_t slowMs;     // and from then on
-};
-
-// The wait after `failures` unanswered requests (1 or more).
-inline uint32_t discoveryRetryMs(const DiscoveryBackoff& b, uint32_t failures) {
-  return failures <= b.fastTries ? b.fastMs : b.slowMs;
-}
-
 struct ObdDiscoveryConfig {
   uint32_t collectMs;  // how long replies to one request are collected: P2, 50 ms
-  DiscoveryBackoff backoff;
+  uint32_t retryMs;    // a round with nothing chosen: ask again this much later
 };
 
 // What one round of discovery found (docs/architecture.md, Bring-up).
@@ -55,8 +36,8 @@ struct EcuChoice {
 // anything wanted; otherwise, for each wanted PID in priority order, the ECU
 // supporting it with the most PIDs supported in all.
 //
-// No reply, or no ECU supporting anything wanted: it asks again after the
-// backoff (DiscoveryBackoff above), which starts over with restart(). Pure
+// No reply, or no ECU supporting anything wanted: it asks again retryMs
+// later, for as long as the bus has traffic; restart() asks at once. Pure
 // logic: the App sends the request and hands over the replies.
 class ObdDiscovery {
  public:
@@ -97,7 +78,7 @@ class ObdDiscovery {
 
   // Ends the round. `wanted`: the PIDs to poll, most important first. With
   // nothing chosen (no reply, or nothing wanted supported), the next request
-  // waits for the backoff: retryInMs() says how long.
+  // waits retryInMs().
   EcuChoice finish(const uint8_t* wanted, size_t wantedCount, uint32_t nowMs) {
     collecting_ = false;
     EcuChoice c = {answered_, false, 0, 0};
@@ -121,8 +102,7 @@ class ObdDiscovery {
       failures_ = 0;
     } else {
       failures_++;
-      retryMs_ = discoveryRetryMs(c_.backoff, failures_);
-      nextMs_ = nowMs + retryMs_;
+      nextMs_ = nowMs + c_.retryMs;
     }
     return c;
   }
@@ -132,7 +112,7 @@ class ObdDiscovery {
   uint32_t bitmap(uint8_t ecu) const { return ecu < kMaxEcus ? bitmaps_[ecu] : 0; }
 
   uint32_t failures() const { return failures_; }  // rounds in a row with nothing chosen
-  uint32_t retryInMs() const { return retryMs_; }  // the wait after the last of them
+  uint32_t retryInMs() const { return c_.retryMs; }  // the wait after each of them
 
  private:
   static bool supports(uint32_t bitmap, uint8_t pid) { return obd2::pidSupported(bitmap, pid); }
@@ -150,7 +130,6 @@ class ObdDiscovery {
   ObdDiscoveryConfig c_;
   uint32_t nextMs_ = 0;
   uint32_t failures_ = 0;
-  uint32_t retryMs_ = 0;
   bool collecting_ = false;
   uint32_t startMs_ = 0;
   uint8_t answered_ = 0;

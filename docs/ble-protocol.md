@@ -104,7 +104,6 @@ The device info characteristic returns the build and current settings, in the [f
 | `probe_kbps` | `500` | Gateway probe bit rate |
 | `emit_hz` | `30` | Frame rate |
 | `run_v` | `13.20` | Engine-running threshold, V |
-| `cutoff_v` | `11.80` | Low-voltage cutoff, V |
 | `supply_cal` | `1.028` | Supply calibration factor |
 | `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 01 PIDs polled, from `kObdPolls` |
 
@@ -112,7 +111,7 @@ It also has the protocol's optional `console` key, listing the [Console](#consol
 
 ```json
 {"v":1,"build":{"rev":"7f7efe5f4d6a","utc":"2026-10-30T17:27:43Z","target":"esp32c6"},
- "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":30,"run_v":13.20,"cutoff_v":11.80,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F"},
+ "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":30,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F"},
  "console":["D","E","V","P","n"]}
 ```
 
@@ -138,7 +137,7 @@ The Console characteristic is the [protocol's Console](https://github.com/c20d-u
 | `P` | Protocol setup for an app |
 | a number *n* | `status line once a second` (or `status line off` for `0`), then the status line once a second, *n* times, each its own reply starting `> n` |
 
-`C`, `L`, `R` and `W` change the device, and are refused over BLE (`> R`, then `not available over BLE without bonding`). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
+`C`, `L` and `R` change the device, and are refused over BLE (`> R`, then `not available over BLE without bonding`). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
 
 The `D` report keeps its lines below the job table within 73 columns, so a phone can show it unwrapped: longer lines, such as each channel's, continue on an indented second line.
 
