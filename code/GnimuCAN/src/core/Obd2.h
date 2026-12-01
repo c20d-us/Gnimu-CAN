@@ -13,7 +13,7 @@
 namespace gnimu {
 namespace obd2 {
 
-// OBD-II over CAN (ISO 15765-4), 11-bit IDs, Mode 01.
+// OBD-II over CAN (ISO 15765-4), 11-bit IDs, Mode 0x01.
 constexpr uint32_t kFunctionalRequestId = 0x7DF;  // every ECU listens
 constexpr uint32_t kFirstResponseId = 0x7E8;      // ECU n answers on 0x7E8 + n
 constexpr uint32_t kLastResponseId = 0x7EF;
@@ -21,7 +21,7 @@ constexpr uint8_t kModeCurrentData = 0x01;
 constexpr uint8_t kPositiveResponse = 0x40;  // added to the mode in a reply
 constexpr uint8_t kPadByte = 0x55;           // ISO 15765-4's recommended padding
 
-// A Mode 01 request for `pid` to `requestId` (the functional 0x7DF, or an
+// A Mode 0x01 request for `pid` to `requestId` (the functional 0x7DF, or an
 // ECU's physical ID once one is known): an ISO-TP single frame of length 2,
 // padded to 8 bytes.
 inline CanFrame mode01Request(uint8_t pid, uint32_t requestId = kFunctionalRequestId) {
@@ -29,10 +29,10 @@ inline CanFrame mode01Request(uint8_t pid, uint32_t requestId = kFunctionalReque
   return f;
 }
 
-// The most PIDs one Mode 01 request may ask for (SAE J1979, over CAN only).
+// The most PIDs one Mode 0x01 request may ask for (SAE J1979, over CAN only).
 constexpr size_t kMaxPidsPerRequest = 6;
 
-// A Mode 01 request for `count` PIDs at once (1 to kMaxPidsPerRequest): a
+// A Mode 0x01 request for `count` PIDs at once (1 to kMaxPidsPerRequest): a
 // single frame, padded to 8 bytes. The reply carries each supported PID with
 // its data, in any order (splitMode01Reply).
 inline CanFrame mode01Request(const uint8_t* pids, size_t count, uint32_t requestId) {
@@ -144,7 +144,7 @@ struct Mode01Reply {
   uint8_t data[4];  // A..D
 };
 
-// True, filling `out`, when `f` is a single-frame positive reply to a Mode 01
+// True, filling `out`, when `f` is a single-frame positive reply to a Mode 0x01
 // request for `pid` from an ECU in 0x7E8-0x7EF. Anything else (other traffic,
 // another PID, a multi-frame reply, a negative response) is false.
 inline bool parseMode01Reply(const CanFrame& f, uint8_t pid, Mode01Reply& out) {

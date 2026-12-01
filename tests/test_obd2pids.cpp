@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Chris Halstead
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Mode 01 decoders, against example replies worked from SAE J1979's
+// The Mode 0x01 decoders, against example replies worked from SAE J1979's
 // formulas.
 
 #include <assert.h>

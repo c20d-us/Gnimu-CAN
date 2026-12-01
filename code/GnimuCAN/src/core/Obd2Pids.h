@@ -14,7 +14,7 @@ namespace obd2 {
 
 namespace frame = gnimu_frame::v1;
 
-// How a Mode 01 PID's reply becomes a frame field's value, as SAE J1979
+// How a Mode 0x01 PID's reply becomes a frame field's value, as SAE J1979
 // defines it: value = raw * scale + offset, where raw is one data byte, or two
 // (A * 256 + B), starting at data byte `start` (0 for A). `length` is all
 // of the PID's data bytes, used or not: a reply to several PIDs at once is
@@ -36,7 +36,7 @@ struct PidDecoder {
   uint8_t minusPid;    // 0, or a helper PID whose value is subtracted
 };
 
-// Every frame field with a Mode 01 equivalent.
+// Every frame field with a Mode 0x01 equivalent.
 constexpr PidDecoder kPidDecoders[] = {
     {frame::Field::EngineSpeed, 0x0C, 2, 0, 2, 0.25f, 0.0f, "RPM", "rpm", 0},
     {frame::Field::ThrottlePosition, 0x11, 1, 0, 1, 100.0f / 255.0f, 0.0f, "Throttle", "%", 0},

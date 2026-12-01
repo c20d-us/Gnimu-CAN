@@ -62,7 +62,7 @@ constexpr uint32_t kGatewayProbeBitrate = 500000;
 // A car that can't take several PIDs per request falls back to one by itself.
 constexpr uint32_t kObdMaxPidsPerRequest = 6;
 
-// The Mode 01 channels: which to poll and how often, in cycles: 1 is every
+// The Mode 0x01 channels: which to poll and how often, in cycles: 1 is every
 // cycle, 4 every fourth, and so on; 0 turns a channel off. Changing kCycleMs
 // scales them all. With several PIDs per request, a channel is in every
 // every'th request, so its rate is exact while the car answers within a

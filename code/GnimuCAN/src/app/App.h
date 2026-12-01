@@ -76,7 +76,7 @@ class App {
   // can-job runs take the replies or time them out (continueStep), so
   // nothing waits inside a job.
   void makeProbe();
-  // Asks the bus for its ECUs (Mode 01 PID 0x00). When one that supports a
+  // Asks the bus for its ECUs (Mode 0x01 PID 0x00). When one that supports a
   // polled PID answers, polling starts.
   void discover();
   void continueStep(uint32_t nowMs);

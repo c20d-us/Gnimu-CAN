@@ -100,7 +100,7 @@ The real firmware, with a laptop on the console and AutoXDL on the phone. **Driv
 | Result | Decides |
 |---|---|
 | Listening or probe | Confirms session 1; whether the gateway probe works on the real car |
-| Supported PIDs | Which channels the M2 offers in Mode 01 (more channels next) |
+| Supported PIDs | Which channels the M2 offers in Mode 0x01 (more channels next) |
 | Reply rates while driving | **Whether polling needs more throughput:** multi-PID requests, a longer timeout, or the M2 profile reading identifiers directly |
 | Timeouts | Whether the M2's ECU answers within 50 ms |
 | Activity during cruising | Whether the RPM override holds the activity at "engine running" through the low-voltage phase |
@@ -193,7 +193,7 @@ Several PIDs per request on a 20 ms cycle, RPM and throttle at 50 Hz, the 1 ms `
 - **The M2's gateway passes flow control to `0x7E0`**, though it doesn't pass requests sent there: replies of several frames came back with flow control at the engine's own address, and it never switched to `0x7DF`.
 - **The Santa Cruz is slow to answer flow control:** about 9 ms from it to the rest of the reply, so replies of several frames take about 19 ms, still within the 20 ms cycle.
 - **Switching off made both fall back.** The ECU went quiet, the next three multi-PID requests timed out, and the poller blamed multi-PID: `multi-PID requests failed 3 times in a row (no reply in time) - one PID per request instead`, then `no replies for 2 s`. The fall back held for the boot, so both polled one PID per request after restarting, and the D report no longer said so. Fixed: after three timeouts it first asks for one PID alone, and falls back only if that's answered (see the next results for the rest).
-- **The support bitmaps:** the Santa Cruz's engine lists `67` (engine coolant temperature, two sensors) but not `05`, and no ECU lists `5C`; its transmission lists only `01` and `20`. Coolant now comes from `0x67` on cars without `0x05`. Oil temperature isn't in Mode 01 on the Santa Cruz, and would need Hyundai's own identifiers. The M2 lists everything in the table but `77`, and also `68`.
+- **The support bitmaps:** the Santa Cruz's engine lists `67` (engine coolant temperature, two sensors) but not `05`, and no ECU lists `5C`; its transmission lists only `01` and `20`. Coolant now comes from `0x67` on cars without `0x05`. Oil temperature isn't in Mode 0x01 on the Santa Cruz, and would need Hyundai's own identifiers. The M2 lists everything in the table but `77`, and also `68`.
 - **The version showed `pre-bundling`** for a build with uncommitted changes on top. Builds from a changed tree now end in `-dirty`.
 - **Fuel read 0.0 %** on the M2 just after its restart, from the readings taken while it was off and starting; worth a look next time.
 - **The 5–6 ms stalls** show at a 1 ms step as skipped `can` runs (93–819 a boot): each one delays a request by up to about 6 ms. Not yet traced.
@@ -261,7 +261,7 @@ The RPM check after any three failures, and probes timed from when they're sent.
 
 Every later bitmap read, past the highest polled PID.
 
-- **Bitmaps past 0x80:** `PIDs 81-A0 (0004000F): 8E 9D 9E 9F A0` and `PIDs A1-C0 (04080000): A6 AD`, and none after. No 0xA4 (transmission gear) and nothing in 0xB0-0xBF (transmission fluid temperature among them): the Santa Cruz offers neither in Mode 01. 0xA6 is the odometer.
+- **Bitmaps past 0x80:** `PIDs 81-A0 (0004000F): 8E 9D 9E 9F A0` and `PIDs A1-C0 (04080000): A6 AD`, and none after. No 0xA4 (transmission gear) and nothing in 0xB0-0xBF (transmission fluid temperature among them): the Santa Cruz offers neither in Mode 0x01. 0xA6 is the odometer.
 - **Cost:** all five later bitmaps read in about 56 ms (the ECU chosen at 8.353 s, support known at 8.409 s), then polling as before.
 - **Found** at the second probe, 8.3 s; switched off at 47 s, waiting by 60 s, probing every 5 s.
 
@@ -272,7 +272,7 @@ Plugged in with the engine off, started, switched off, restarted; one log at the
 - **Discovery every 5 s on a chattering bus:** traffic from 1.3 s, `no ECU answered` at 1.3, 6.4 and 11.4 s, each `asking again in 5 s`; the ECU answered the fourth try, at 16.5 s, as the ignition came on (`engine running` at 17.6 s). After the switch-off (95.8 s) the bus kept chattering, and tries went every 5 s again (96.3 to 111.4 s); the ECU answered at 116.5 s, the try after the restart. Found within 5 s each time.
 - **Asking everyone:** the first session moved to `0x7DF` after 150 ms, as before; the second started there, remembered for the boot.
 - **No fall back** at either switch-off.
-- **Bitmaps:** `PIDs 61-80 (01000000): 68`, the last; nothing past 0x80, so no 0xA4 (transmission gear). The M2 doesn't offer gear in Mode 01 either: like transmission temperature, it's for the Mode 22 profile.
+- **Bitmaps:** `PIDs 61-80 (01000000): 68`, the last; nothing past 0x80, so no 0xA4 (transmission gear). The M2 doesn't offer gear in Mode 0x01 either: like transmission temperature, it's for the Mode 0x22 profile.
 - **Skipped `can` runs:** about 0.6% (974 of 164,847), with a 6 ms longest lateness.
 
 ## Next run
