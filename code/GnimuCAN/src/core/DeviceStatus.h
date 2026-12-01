@@ -46,7 +46,7 @@ struct ObdChannelView {
   bool polled() const { return state == ChannelState::Polling || state == ChannelState::Silent; }
 };
 
-// Room for every Mode 01 channel the decoders know, and their helpers
+// Room for every Mode 0x01 channel the decoders know, and their helpers
 // (core/Obd2Pids.h).
 constexpr size_t kMaxObdChannels = obd2::kPidDecoderCount + obd2::kHelperDecoderCount;
 

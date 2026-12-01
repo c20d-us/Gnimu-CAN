@@ -27,7 +27,7 @@ struct EcuChoice {
 // Finding the ECU to poll, on the OBD-II port: OBD builds only; a CAN tap
 // build never transmits, so it has no discovery.
 //
-// It follows ISO 15765-4 (4.2.2): one functional Mode 01 PID 0x00 request,
+// It follows ISO 15765-4 (4.2.2): one functional Mode 0x01 PID 0x00 request,
 // then every reply that arrives within P2 (50 ms) is collected, since a car
 // usually has more than one ECU that answers, and which answers first varies.
 //

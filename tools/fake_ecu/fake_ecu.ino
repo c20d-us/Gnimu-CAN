@@ -7,7 +7,7 @@
 //
 // A bench stand-in for a car's engine ECU, on a second XIAO ESP32C6 and CAN Pal
 // wired like the Gnimu-CAN carrier (D9 TX, D10 RX, D8 to the CAN Pal's S).
-// It answers OBD-II Mode 01 requests on 0x7DF (functional) and 0x7E0
+// It answers OBD-II Mode 0x01 requests on 0x7DF (functional) and 0x7E0
 // (physical) from 0x7E8, with values that change over time:
 //
 //   PID 0x00  supported PIDs 01-20 (05, 0B, 0C, 0D, 0F, 11, 20)
@@ -133,7 +133,7 @@ float rpmNow(uint32_t ms) {
 
 float throttleNow(uint32_t ms) { return (ms % 5000) / 50.0f; }  // 0..100 % every 5 s
 
-// Mode 01 data bytes (A, B, ...) for `pid`, or 0 if unsupported.
+// Mode 0x01 data bytes (A, B, ...) for `pid`, or 0 if unsupported.
 uint8_t pidData(uint8_t pid, uint32_t ms, uint8_t (&d)[4]) {
   if (hidePolled && (pid == 0x0C || pid == 0x11)) return 0;
   switch (pid) {

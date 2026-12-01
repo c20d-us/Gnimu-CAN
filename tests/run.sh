@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Builds and runs every host test: tests/test_*.cpp against GnimuCAN/src/core,
-# then checks the Mode 01 decoders' PIDs against the frame spec.
+# then checks the Mode 0x01 decoders' PIDs against the frame spec.
 # Each test runs twice: a plain build (closest to the firmware's codegen) and
 # one under AddressSanitizer + UndefinedBehaviorSanitizer, where the first
 # finding fails the run. gnu++11 matches the oldest standard the Gnimu family

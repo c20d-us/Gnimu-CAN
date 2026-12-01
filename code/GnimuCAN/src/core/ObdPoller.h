@@ -16,7 +16,7 @@
 
 namespace gnimu {
 
-// One channel to poll: a Mode 01 PID, how often, and how many data bytes
+// One channel to poll: a Mode 0x01 PID, how often, and how many data bytes
 // its reply has, as SAE J1979 defines it: a reply must carry exactly that
 // many, and a reply to several PIDs is split by it.
 struct PollChannelConfig {
@@ -103,7 +103,7 @@ struct PollChannel {
   bool asked() const { return state == ChannelState::Polling || state == ChannelState::Silent; }
 };
 
-// Polls Mode 01 PIDs one request at a time (docs/architecture.md, Polling):
+// Polls Mode 0x01 PIDs one request at a time (docs/architecture.md, Polling):
 // sends the next request only once the last one has been answered or has
 // timed out. Before polling, it reads every later support bitmap the ECU
 // has (PIDs 0x20, 0x40, ... 0xE0), each only when the one before says it

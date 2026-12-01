@@ -69,7 +69,7 @@ In **Settings → Custom Sensor**:
 - **Notify UUID:** `0752d3c3-ceaf-462f-a944-bcc06c57284b`
 - **Packet length:** **140**. Any other value and the app drops every frame.
 
-Then add channels. Up to four are allowed today; the AutoXDL developer has said that limit can be raised on request.
+Add channels. Up to four are allowed in the current version of AutoXDL.
 
 | Name | Type | Byte offset | Scale |
 |---|---|---|---|
@@ -127,7 +127,7 @@ The device info characteristic returns the build and current settings, in the [f
 | `emit_hz` | `40` | Frame rate: 1000 / `kCycleMs` |
 | `run_v` | `13.20` | Engine-running threshold, V |
 | `supply_cal` | `1.028` | Supply calibration factor |
-| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 01 PIDs polled, from `kObdPolls`: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
+| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 0x01 PIDs polled, from `kObdPolls`: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
 
 It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","V","P","n"]`.
 
