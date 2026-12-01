@@ -65,7 +65,7 @@ const PollTable& pollTable() {
     }
     for (size_t i = 0; i < config::kObdPollCount; i++) {
       const obd2::PidDecoder* d = obd2::decoderFor(config::kObdPolls[i].field);
-      const uint32_t period = config::kObdPolls[i].periodMs;
+      const uint32_t period = config::kObdPolls[i].every * config::kCycleMs;
       p.decoders[i] = d;
       p.alts[i] = obd2::altFor(d->field);
       p.channels[i] = {d->pid, period, d->length};
@@ -77,7 +77,7 @@ const PollTable& pollTable() {
       for (size_t h = 0; h < obd2::kHelperDecoderCount; h++) {
         if (obd2::kHelperDecoders[h].pid != d->minusPid) continue;
         p.minus[i] = config::kObdPollCount + h;
-        if (period > 0) p.channels[p.minus[i]].periodMs = config::kHelperPeriodMs;
+        if (period > 0) p.channels[p.minus[i]].periodMs = config::kHelperEvery * config::kCycleMs;
       }
     }
     return p;
@@ -112,7 +112,7 @@ App::App()
       // jitter can't make a request wait a whole extra tick.
       poller_(pollTable().channels, {config::kObdReplyTimeoutMs, 1000 / config::kMaxObdRequestsPerSec - 1,
                                      config::kSilentAfterTimeouts, config::kSilentRetryMs,
-                                     config::kAskEveryoneAfterTimeouts, config::kObdCycleMs,
+                                     config::kAskEveryoneAfterTimeouts, config::kCycleMs,
                                      static_cast<uint8_t>(config::kObdMaxPidsPerRequest),
                                      config::kBundleFallBackAfter}),
       statusLed_({config::kLedBlinkHalfMs, config::kLedFaultHalfMs, config::kLedFlashOnMs,
@@ -441,7 +441,7 @@ void App::logBitmap(uint32_t responseId, uint8_t base, uint32_t bitmap) {
 void App::logSchedule() {
   if (!poller_.takeStartedBundling()) return;
   console_.log("OBD: several PIDs per request, one every %lu ms, the busiest with %u",
-               static_cast<unsigned long>(config::kObdCycleMs), static_cast<unsigned>(poller_.bundleStats().busiest));
+               static_cast<unsigned long>(config::kCycleMs), static_cast<unsigned>(poller_.bundleStats().busiest));
   // One line per cadence, fastest first.
   uint32_t shown = 0;
   for (;;) {
@@ -459,7 +459,7 @@ void App::logSchedule() {
       const int w = snprintf(names + len, sizeof(names) - len, "%s%s", len ? ", " : "", pollTable().decoders[i]->name);
       if (w > 0) len += static_cast<size_t>(w);
     }
-    console_.log("OBD: every %lu ms: %s", static_cast<unsigned long>(every * config::kObdCycleMs), names);
+    console_.log("OBD: every %lu ms: %s", static_cast<unsigned long>(every * config::kCycleMs), names);
     shown = every;
   }
 }
@@ -662,9 +662,18 @@ void App::canJob() {
   }
 }
 
-// One Gnimu protocol frame per period while a client is connected, whether or not
-// anything changed: the app gets a steady rate whatever the car does.
+// The beat, once every cycle in every state (docs/architecture.md, The
+// cycle): a Gnimu protocol frame while a client is connected, whether or not
+// anything changed, then the next multi-PID request. The frame carries the
+// reply to the request the last beat started, so every frame has one new
+// sample of each channel polled every cycle, all the same age.
 void App::emitJob() {
+  sendFrame();
+  if (machine_.state() == RunState::Polling) poller_.beat();
+}
+
+// The latest values, as one Gnimu protocol frame, if a client is connected.
+void App::sendFrame() {
   if (!ble_.connected()) return;
   frame::Encoder enc;
   enc.begin(static_cast<int32_t>(nowMs() & 0x7FFFFFFF), sequence_++, kCapabilities,

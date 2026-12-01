@@ -30,8 +30,11 @@ namespace config {
 // within about a millisecond.
 constexpr uint32_t kCanPeriodUs = 1000;
 constexpr uint32_t kCanBudgetUs = 1000;
-// The frame: one Gnimu protocol frame per period while a client is subscribed.
-constexpr uint32_t kEmitPeriodUs = 1000000 / kEmitRateHz;
+// The beat (docs/architecture.md, The cycle): every cycle, a Gnimu protocol
+// frame while a client is subscribed, then the next multi-PID request.
+constexpr uint32_t kEmitPeriodUs = kCycleMs * 1000;
+// Frames a second, rounded, for the schema, Device info and the V command.
+constexpr uint32_t kFrameRateHz = (1000 + kCycleMs / 2) / kCycleMs;
 constexpr uint32_t kEmitBudgetUs = 2000;
 // The supply voltage: one ADC reading per period, filtered.
 constexpr uint32_t kPowerPeriodUs = 100000;
@@ -90,9 +93,10 @@ constexpr uint32_t kVehicleLostMs = 2000;
 // kStalePeriods of its poll period, and never less than kChannelStaleMs.
 constexpr uint32_t kChannelStaleMs = 1000;
 constexpr uint32_t kStalePeriods = 3;
-// How often a helper PID is polled: one read only to be subtracted from
-// another, such as barometric pressure for boost.
-constexpr uint32_t kHelperPeriodMs = 5000;
+// How often a helper PID is polled, in cycles: one read only to be
+// subtracted from another, such as barometric pressure for boost. 200 is
+// every 5 s at 25 ms.
+constexpr uint32_t kHelperEvery = 200;
 // A channel that times out this many times in a row is not answering: it's
 // asked only every kSilentRetryMs until it answers again, so it doesn't take
 // the other channels' share of the ECU's replies.
@@ -156,10 +160,6 @@ constexpr size_t kObdChannelCount = kObdPollCount + obd2::kHelperDecoderCount;
 constexpr bool pollsHaveDecoders(size_t i = 0) {
   return i >= kObdPollCount || (obd2::hasDecoder(kObdPolls[i].field) && pollsHaveDecoders(i + 1));
 }
-constexpr bool pollPeriodsValid(size_t i = 0) {
-  return i >= kObdPollCount || ((kObdPolls[i].periodMs == 0 || kObdPolls[i].periodMs % kObdCycleMs == 0) &&
-                                pollPeriodsValid(i + 1));
-}
 constexpr bool fieldOnceAfter(size_t i, size_t j) {
   return j >= kObdPollCount || (kObdPolls[i].field != kObdPolls[j].field && fieldOnceAfter(i, j + 1));
 }
@@ -167,7 +167,7 @@ constexpr bool pollFieldsUnique(size_t i = 0) {
   return i >= kObdPollCount || (fieldOnceAfter(i, i + 1) && pollFieldsUnique(i + 1));
 }
 
-static_assert(kEmitRateHz >= 1 && kEmitRateHz <= 50, "emit rate must be 1-50 Hz");
+static_assert(kCycleMs >= 20 && kCycleMs <= 1000, "the cycle must be 20-1000 ms: 50 frames a second at most");
 static_assert(sizeof(kBleNamePrefix) >= 2 && sizeof(kBleNamePrefix) <= 20,
               "BLE name prefix must be 1-19 characters so the advertised name fits");
 static_assert(sizeof(kBleManufacturer) >= 2, "BLE manufacturer string must not be empty");
@@ -179,12 +179,10 @@ static_assert(kGatewayProbeBitrate == 500000 || kGatewayProbeBitrate == 250000,
 static_assert(kProbeReplyMs > kProbeTxConfirmMs && kProbeReplyMs < kProbeIntervalMs,
               "a probe waits longer for a reply than for the frame to go, and ends before the next is due");
 static_assert(pollsHaveDecoders(), "every channel in kObdPolls needs a decoder in core/Obd2Pids.h");
-static_assert(kObdCycleMs >= 10 && kObdCycleMs <= 1000, "the OBD cycle must be 10-1000 ms");
-static_assert(pollPeriodsValid(), "kObdPolls periods must be 0 (off) or a whole number of cycles (kObdCycleMs)");
-static_assert(kHelperPeriodMs % kObdCycleMs == 0, "the helper PIDs' period must be a whole number of cycles");
+static_assert(kHelperEvery >= 1, "the helper PIDs must be polled");
 static_assert(kObdMaxPidsPerRequest >= 1 && kObdMaxPidsPerRequest <= obd2::kMaxPidsPerRequest,
               "kObdMaxPidsPerRequest must be 1-6 (SAE J1979)");
-static_assert(1000 / kMaxObdRequestsPerSec <= kObdCycleMs, "the OBD cycle is shorter than the request cap allows");
+static_assert(1000 / kMaxObdRequestsPerSec <= kCycleMs, "the cycle is shorter than the request cap allows");
 static_assert(pollFieldsUnique(), "a field appears more than once in kObdPolls");
 static_assert(kObdChannelCount <= kMaxObdChannels,
               "more channels in kObdPolls than the reports hold");

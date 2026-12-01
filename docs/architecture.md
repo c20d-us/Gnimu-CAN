@@ -4,7 +4,7 @@ This page describes how the Gnimu-CAN firmware is put together. Everything here 
 
 Gnimu-CAN reads vehicle data from CAN, either directly or via OBD-II PIDs, and streams it over BLE to a third-party app as a custom BLE sensor. It follows the shape of the [Gnimu](https://github.com/c20d-us/Gnimu) firmware: the same layers, fixed-rate scheduler, run-state machine, boot log, console and diagnostics.
 
-The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (e.g., 30 Hz) no matter how fast or slow the car answers.
+The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (40 Hz by default) no matter how fast or slow the car answers.
 
 ---
 
@@ -77,39 +77,42 @@ These Gnimu pieces carried over nearly unchanged, copied, not shared: `Scheduler
 ## Data flow
 
 ```
-CAN bus ──► can job ──────► OBD poller ──────────► emit job (fixed rate) ──► BLE notify
+CAN bus ──► can job ──────► OBD poller ──────────► emit job (the beat) ───► BLE notify
             (drain RX,       (one request in         (Gnimu protocol frame)
              send requests)   flight; latest reply,
                               its time and counts)
 supply ADC ──► power job ──────────────────────────►┘
 ```
 
-Collecting and emitting are independent:
+One clock paces both, the [cycle](#the-cycle):
 
-- The **poller** runs whenever an ECU answers, whether or not an app is connected, so the latest values are already there when one subscribes.
-- The **emitter** runs only while a client is subscribed. At a fixed rate it takes the latest values and sends one packet. It never waits on the bus.
+- The **beat** (the `emit` job) runs every cycle. It sends one packet with the latest values, if a client is subscribed, then lets the poller's next multi-PID request go. It never waits on the bus.
+- The **poller** runs whenever an ECU answers, whether or not an app is connected, so the latest values are already there when one subscribes. Replies are stored as they arrive.
 - The frame's valid mask says which fields hold a value. The poller also keeps each channel's request, reply and timeout counts for console diagnostics.
 
-### Emit rate
+### The cycle
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead; an all-in-one device with CAN would pace its frames by GNSS too.)
+Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) That rate is the poll cycle: one setting, `kCycleMs` in `Config.h`, 25 ms by default, paces both the frames and the multi-PID requests. 25 ms is 40 frames a second.
 
-**30 Hz, with 50 Hz as the upper end of the target.** The rate is one setting, `kEmitRateHz` in `Config.h`, and the `emit` job's period follows from it. Somewhere in the 30-50 Hz range is the target, above the Gnimu GNSS rates for the reasons below; testing decides how far up it's worthwhile.
+On each beat (the `emit` job, every `kCycleMs`), in this order:
 
-What sets the useful ceiling:
+1. A frame goes, if a client is subscribed, with each field's latest value.
+2. The poller marks the channels whose turn it is, and the `can` job sends that request on its next run, within a millisecond.
 
-- **How fast the car answers.** Emitting faster than a channel updates only repeats values. The per-channel rates in the diagnostics show where that point is. With two channels sharing a typical car's 20–60 replies per second, it's roughly 10–30 Hz per channel. Getting more real data means raising the poll rate: fewer channels, multi-PID requests, or a vehicle profile that reads broadcast frames directly from the CAN bus instead of polling.
-- **The BLE connection.** The consuming app sets the connection interval. iOS typically allows down to 15 ms, which is about 66 connection events per second. Going above roughly 50 Hz needs testing with a real phone and app.
+So each frame carries the reply to the request the beat before started. Every frame has exactly one new sample of each channel polled every cycle (RPM, throttle and pedal by default), all from the same reply, and all the same age in every frame: the cycle minus the reply time, a few milliseconds. No sample is skipped or sent twice, as happens when frames and polling run on separate clocks that drift against each other.
 
-How old the value in a row is has three parts:
+- **A reply slower than a cycle.** The beat still sends its frame, with the values it has, and counts a late cycle (`late cycles` in the D report). The request goes as soon as the reply is in. The beat itself never moves, so frames never bunch up or wait.
+- **One PID per request, and waiting for the vehicle.** The beat keeps the frames coming at the same rate. One PID per request, the fast channels are sampled one after another, so they aren't aligned in a frame; nothing could align them.
+- **The header's device time** is when the beat sent the frame.
 
-- **Poll age:** how long ago the car answered. With a channel updating at *P* Hz, this averages about 1/(2*P*): 17–50 ms at 10–30 Hz.
-- **Emit age:** how long ago the latest packet left the device. At emit rate *E*, it averages 1/(2*E*): 25 ms at 20 Hz, 20 ms at 25 Hz, 10 ms at 50 Hz.
-- **BLE delivery:** packets arrive at the consuming device in the connection's events (every 15–30 ms or so), which adds a similar amount whatever *E* is.
+What limits the rate:
 
-So raising the emit rate shaves only a few milliseconds off the average age. The real reason to run **above** the GNSS rate is different. The device's clock and the GNSS receiver's clock aren't synchronised. At exactly the same nominal rate, the two drift past each other, and now and then a GNSS interval gets no new packet, so that row repeats the previous value. A margin of a few Hz makes that rare. The real gains in freshness come from polling the car faster.
+- **A reply has to fit in a cycle.** Replies of two CAN frames take about 19 ms on the Santa Cruz, and up to 26 ms. 25 ms leaves a margin; 20 ms, the shortest cycle allowed (50 Hz), would make some replies miss their beat and reach the app a frame late.
+- **The BLE connection.** One 140-byte frame is one notification. The phone checks for them every 15–30 ms and takes several per check. At 30 Hz no frame failed to send in any car run. If frames fail at 40 Hz, a longer cycle lowers the rate, and every channel's rate with it.
 
-The emitter keeps its rate fixed whatever happens upstream. That's the consistency goal: a higher rate is only worth it if it holds steady.
+How old a value is when the app records it: the poll age (a few milliseconds for the every-cycle channels, up to a period for slower ones), the wait for the phone's next BLE check (15–30 ms), and the app's alignment to its GNSS. Running above the GNSS rate means every GNSS interval gets a new frame: the device's clock and the GNSS receiver's aren't synchronised, and at the same nominal rate they would drift past each other, now and then leaving an interval with no new frame.
+
+The beat keeps its rate fixed whatever happens upstream. That's the consistency goal.
 
 ---
 
@@ -147,7 +150,7 @@ Neither the probe nor discovery waits inside a job. Each sends its request and r
 ### Polling
 
 - **One request in flight.** The poller sends a request and waits for its reply or for the 50 ms timeout (the ISO 15765-4 P2 limit) before sending the next. It never blocks: the `can` job runs every millisecond, takes any reply, and sends the next request when it's due, up to the request cap below.
-- **Several PIDs per request, on a fixed schedule.** SAE J1979 lets one Mode 01 request over CAN ask for up to six PIDs, and a round trip costs about the same whether it carries one or six. Once every channel's support is known and the ECU has answered, the poller sends one request every cycle (`kObdCycleMs`, 20 ms, in `Config.h`). Each channel is in every *period* ÷ *cycle*'th request: RPM and throttle in every one, a 100 ms channel in every fifth. When polling starts, a builder (`core/ObdSchedule.h`) gives each channel a starting cycle, fastest cadence first, each taking the cycles least loaded so far, so the slower channels spread out instead of piling into one request. The same table always gives the same schedule, and the log lists it once per session: which channels go how often, and the most PIDs one request carries (3 with the default table). Rates are exact while the car answers within a cycle. A channel due when a request is already full (more than `kObdMaxPidsPerRequest`) goes in the next one, ahead of that cycle's own.
+- **Several PIDs per request, on a fixed schedule.** SAE J1979 lets one Mode 01 request over CAN ask for up to six PIDs, and a round trip costs about the same whether it carries one or six. Once every channel's support is known and the ECU has answered, the poller sends one request each beat (every `kCycleMs`, 25 ms; see [The cycle](#the-cycle)). Each channel is in every *n*th request, *n* being its value in `kObdPolls`: RPM, throttle and pedal in every one, a 100 ms channel in every fourth. When polling starts, a builder (`core/ObdSchedule.h`) gives each channel a starting cycle, fastest cadence first, each taking the cycles least loaded so far, so the slower channels spread out instead of piling into one request. The same table always gives the same schedule, and the log lists it once per session: which channels go how often, and the most PIDs one request carries (4 with the default table). Rates are exact while the car answers within a cycle. A channel due when a request is already full (more than `kObdMaxPidsPerRequest`) goes in the next one, ahead of that cycle's own.
 - **Replies of several frames.** A reply to several PIDs is 0x41, then each PID the ECU supports followed by its data, in any order. Past seven bytes it spans several CAN frames (ISO 15765-2): a first frame, then consecutive frames once the device sends flow control. The flow control goes to the ECU's physical address, as ISO 15765-4 requires, even when requests go to everyone, and asks for the rest with no gaps and no further flow control. The `can` job sends it within about a millisecond of the first frame. The reply is split strictly against what was asked: each PID must be one asked for and not repeated, and the data lengths (each PID's length from SAE J1979, in `core/Obd2Pids.h`) must add up exactly. A frame out of sequence, or anything that doesn't split exactly, loses the whole reply, so a malformed reply can never put a wrong value in a channel.
 - **A PID left out of a reply.** An ECU leaves out a PID it can't answer. That counts as a timeout for that channel only, and after 3 in a row the D report marks it `NOT ANSWERING`. It keeps its turns: leaving it in a request costs a byte, not a round trip.
 - **Flow control a gateway drops.** A gateway might drop flow control sent to the ECU's physical address. The ECU's first frame then arrives and nothing follows, which the poller tells apart from a reply that never comes: it counts against multi-PID polling straight away, with the reason `nothing after flow control`. The M2's gateway, which passes only functional requests, does pass flow control to `0x7E0`.
@@ -160,32 +163,31 @@ Neither the probe nor discovery waits inside a job. Each sends its request and r
 - **A slow ECU.** One that answers later than the 50 ms timeout still gets polled: a late reply that arrives while the same PID is in flight is taken as its answer. A 60 ms ECU gives about 3 Hz per channel, with three requests in four timing out. ISO 15765-4 requires 50 ms, so this shouldn't happen on a real car; if one does answer slowly, a longer timeout (100 ms) would give it much more throughput.
 - **Reply times.** The D report gives each channel's average and longest time from request to reply. They're measured in `can` job steps, so they read to about a millisecond. In a multi-PID request every channel gets the request's reply time.
 - **Vehicle lost.** No reply from the ECU for 2 seconds: the device logs it, goes back to listening, and returns to WaitingForVehicle. If the port then falls silent, probes start again as soon as it has been silent at both rates.
-- **One PID per request, throughput is shared.** A car typically answers 20–60 single-PID requests per second, and every polled PID takes a share of that. Each channel's period is then a target, and the poller picks whichever channel is most overdue relative to its own. The default table asks for about 135 requests a second this way, more than the M2 answers (69), so each channel gets a share in proportion to its period. The status line shows the rate each one actually gets.
+- **One PID per request, throughput is shared.** A car typically answers 20–60 single-PID requests per second, and every polled PID takes a share of that. Each channel's period is then a target, and the poller picks whichever channel is most overdue relative to its own. The default table asks for about 145 requests a second this way, more than the M2 answers (69), so each channel gets a share in proportion to its rate. The status line shows the rate each one actually gets.
 - **Bus-off.** Not handled on its own: a controller that goes bus-off stops getting replies, so after 2 s the vehicle-lost path restarts it in listen-only mode.
-- **Polling faster than frames go out.** RPM and throttle at 50 Hz with frames at 30 Hz give each frame a value no older than 20 ms and never a repeated one. Polling at the frame rate would drift against it, so a frame's value would range from fresh to a whole period old, and now and then repeat.
 
 ### Channels
 
-Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and its period. A period of 0 turns a channel off; any other must be a whole number of cycles (`kObdCycleMs`, 20 ms), which the firmware checks when it compiles. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
+Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and how often it's asked for, in cycles: 1 is every cycle, 4 every fourth, 0 turns it off. Changing `kCycleMs` scales every channel's rate with it, and the startup log gives each channel's period in milliseconds. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
 
 How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not in the configuration: value = raw × scale + offset, from one data byte or two, minus a second PID's value for a difference such as boost. A field can also have a second-choice PID, asked for when the car's support bitmaps don't list its own but do list that one: some engines (the Santa Cruz's, for one) report coolant only as `0x67`. The D report and log then name the PID asked for (`PID 67 Coolant`). A host test checks the decoders against example replies, and `tests/check_obd_spec.py` checks their PIDs against the frame spec's Mode 01 PID column.
 
 | Channel | PID | Decode | Frame field | Default |
 |---|---|---|---|---|
-| RPM | `0x0C` | (256A + B) / 4 | Engine speed | 20 ms (50 Hz) |
-| Throttle position | `0x11` | A × 100 / 255 % | Throttle position | 20 ms (50 Hz) |
-| Accelerator pedal | `0x49` | A × 100 / 255 % | Accelerator pedal position | 100 ms (10 Hz) |
-| Vehicle speed | `0x0D` | A km/h | Vehicle speed | 100 ms (10 Hz) |
-| Coolant temperature | `0x05`, else `0x67` | A − 40 °C; from `0x67`, B − 40 °C (A says which sensors exist) | Coolant temperature | 1 s |
-| Intake air temperature | `0x0F` | A − 40 °C | Intake air temperature | 1 s |
-| Oil temperature | `0x5C` | A − 40 °C | Oil temperature | 1 s |
-| Charge air cooler temperature | `0x77` | B − 40 °C (A says which sensors exist) | Charge air cooler temperature | 1 s |
-| Ambient air temperature | `0x46` | A − 40 °C | Ambient air temperature | 5 s |
-| Fuel level | `0x2F` | A × 100 / 255 % | Fuel level | 5 s |
-| Boost | `0x0B` minus `0x33` | manifold absolute pressure A kPa, minus barometric pressure A kPa | Boost | 100 ms (10 Hz) |
+| RPM | `0x0C` | (256A + B) / 4 | Engine speed | Every cycle (25 ms) |
+| Throttle position | `0x11` | A × 100 / 255 % | Throttle position | Every cycle (25 ms) |
+| Accelerator pedal | `0x49` | A × 100 / 255 % | Accelerator pedal position | Every cycle (25 ms) |
+| Vehicle speed | `0x0D` | A km/h | Vehicle speed | 4 cycles (100 ms) |
+| Coolant temperature | `0x05`, else `0x67` | A − 40 °C; from `0x67`, B − 40 °C (A says which sensors exist) | Coolant temperature | 40 cycles (1 s) |
+| Intake air temperature | `0x0F` | A − 40 °C | Intake air temperature | 40 cycles (1 s) |
+| Oil temperature | `0x5C` | A − 40 °C | Oil temperature | 40 cycles (1 s) |
+| Charge air cooler temperature | `0x77` | B − 40 °C (A says which sensors exist) | Charge air cooler temperature | 40 cycles (1 s) |
+| Ambient air temperature | `0x46` | A − 40 °C | Ambient air temperature | 200 cycles (5 s) |
+| Fuel level | `0x2F` | A × 100 / 255 % | Fuel level | 200 cycles (5 s) |
+| Boost | `0x0B` minus `0x33` | manifold absolute pressure A kPa, minus barometric pressure A kPa | Boost | 4 cycles (100 ms) |
 | Supply voltage | ADC, divider × 11 | — | Supply voltage | Always, from the ADC, not the bus |
 
-**Boost** is the difference of two PIDs. Manifold absolute pressure (`0x0B`) is polled at boost's period, and barometric pressure (`0x33`) as a helper every 5 s, with no frame field of its own; it shows in the D report as `Barometric`. Boost is fresh only while both are, and reads negative under vacuum. `0x0B` tops out at 255 kPa absolute, about 1.5 bar of boost at sea level.
+**Boost** is the difference of two PIDs. Manifold absolute pressure (`0x0B`) is polled at boost's period, and barometric pressure (`0x33`) as a helper every 200 cycles (5 s, `kHelperEvery`), with no frame field of its own; it shows in the D report as `Barometric`. Boost is fresh only while both are, and reads negative under vacuum. `0x0B` tops out at 255 kPa absolute, about 1.5 bar of boost at sea level.
 
 **Support.** The PID `0x00` reply covers PIDs `0x01`–`0x20`. Before polling, the poller reads every later support bitmap the ECU has (`0x20`, `0x40`, … `0xE0`), each only when the one before says it exists: they settle the channels above `0x20`, and show what else the car offers. That's at most seven requests, a few tens of milliseconds, at the start of each session. A channel the ECU doesn't list isn't polled, and the log says so once support is known. The log also gives the bitmaps themselves, once a boot, so it shows everything a car offers in Mode 01, not just the channels polled: each answering ECU's PID `0x00` bitmap from discovery, then the chosen ECU's later ones as the poller reads them, each in hex with the PIDs it lists (`OBD: 0x7E9 PIDs 01-20 (98180001): 01 04 05 0C 0D 20`). Only the chosen ECU's later bitmaps are read.
 
@@ -214,7 +216,7 @@ The `obd2` profile also stays useful on those cars: Mode 01 PIDs answer on BMWs 
 
 ## BLE
 
-The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, at the [emit rate](#emit-rate) (20 Hz to start) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
+The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, on every [beat](#the-cycle) (40 Hz by default) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
 
 The console's `P` command prints the protocol setup (service, notify characteristic, packet length, and each filled field's type, offset and scale), so setting up an app means copying it from the console.
 
@@ -242,7 +244,7 @@ The state is called Polling, not Running, because it's about whether the device 
 
 Unlike Gnimu, Polling and WaitingForVehicle move back and forth without a restart. A car switching off and on again is normal operation, not a failure. There's no sleep state: the device runs until it's switched off or unplugged.
 
-While waiting, a subscribed client still gets packets at the emit rate, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
+While waiting, a subscribed client still gets a packet on every beat, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
 
 ---
 
@@ -275,7 +277,7 @@ The console logs each change as `Vehicle: …`, and the status line and `D` repo
 | Job | Every | Work |
 |---|---|---|
 | `can` | 1 ms | Drains TWAI RX. Waiting: checks the bit rate, makes gateway probes, runs ECU discovery. Polling: matches replies, times out the request in flight, sends the next, and notices the car going quiet. |
-| `emit` | 1 / emit rate (33 ms at 30 Hz) | Encodes a Gnimu protocol frame from the latest values and notifies, if a client is subscribed. |
+| `emit` | The cycle (`kCycleMs`, 25 ms) | The beat: encodes a Gnimu protocol frame from the latest values and notifies, if a client is subscribed, then starts the next multi-PID request. |
 | `power` | 100 ms | Reads the supply ADC, filters it, and logs supply and vehicle-activity changes. |
 | `ble` | 10 ms | BLE housekeeping. |
 | `led` | 25 ms | Status LED. |
@@ -301,7 +303,8 @@ Boot log in the same style:
 BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
 Config: hardware 12v, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
-Config: BLE "Gnimu-CAN 0301821570", Gnimu protocol frame v1, 140 bytes at 30 Hz
+Config: BLE "Gnimu-CAN 0301821570", Gnimu protocol frame v1, 140 bytes
+Config: one frame and one multi-PID request every 25 ms (40 Hz)
 Config: supply calibration 1.028, engine running 13.20V
 Gnimu-CAN starting
 Reset: power-on

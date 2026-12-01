@@ -37,7 +37,7 @@ uint64_t firstStatusGridUs(uint64_t nowUs) {
 uint32_t vehicleFillMask() {
   uint32_t m = 0;
   for (size_t i = 0; i < config::kObdPollCount; i++)
-    if (config::kObdPolls[i].periodMs > 0) m |= 1u << frame::info(config::kObdPolls[i].field).bit;
+    if (config::kObdPolls[i].every > 0) m |= 1u << frame::info(config::kObdPolls[i].field).bit;
   return m;
 }
 uint32_t powerFillMask() { return 1u << frame::info(frame::Field::SupplyVoltage).bit; }
@@ -197,9 +197,10 @@ size_t Diagnostics::formatVersion(char* buf, size_t cap) const {
   o.put("Device ID: %s\n", deviceId_);
   o.put("Config: hardware %s, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at %lu kbit/s\n",
         board::kHardwareName, static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
-  o.put("Config: BLE \"%s %s\", Gnimu protocol frame v%u, %u bytes at %lu Hz\n", config::kBleNamePrefix,
-        deviceId_, static_cast<unsigned>(frame::kSpecVersion), static_cast<unsigned>(frame::kFrameBytes),
-        static_cast<unsigned long>(config::kEmitRateHz));
+  o.put("Config: BLE \"%s %s\", Gnimu protocol frame v%u, %u bytes\n", config::kBleNamePrefix, deviceId_,
+        static_cast<unsigned>(frame::kSpecVersion), static_cast<unsigned>(frame::kFrameBytes));
+  o.put("Config: one frame and one multi-PID request every %lu ms (%lu Hz)\n",
+        static_cast<unsigned long>(config::kCycleMs), static_cast<unsigned long>(config::kFrameRateHz));
   const unsigned cal = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
   const CentiVolts run = centiVolts(config::kEngineRunningV);
   o.put("Config: supply calibration %u.%03u, engine running %lu.%02luV\n", cal / 1000, cal % 1000, run.whole,
@@ -235,7 +236,7 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
   channels[n].offset = static_cast<unsigned>(frame::kDeviceTimeMsOffset);
   channels[n++].scale = 1;
   for (size_t i = 0; i < config::kObdPollCount; i++) {
-    if (config::kObdPolls[i].periodMs == 0) continue;
+    if (config::kObdPolls[i].every == 0) continue;
     const obd2::PidDecoder* d = obd2::decoderFor(config::kObdPolls[i].field);
     add(d->name, d->field == frame::Field::EngineSpeed ? nullptr : d->unit, d->field);
   }
@@ -277,13 +278,13 @@ size_t Diagnostics::formatSchema(char* buf, size_t cap) const {
       {"vehicle", vehicleFillMask()},
       {"power", powerFillMask()},
   };
-  return formatSchemaJson(buf, cap, frame::kSpecVersion, config::kBleNamePrefix, config::kEmitRateHz, fills,
+  return formatSchemaJson(buf, cap, frame::kSpecVersion, config::kBleNamePrefix, config::kFrameRateHz, fills,
                           sizeof(fills) / sizeof(fills[0]));
 }
 
 size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
   char emit[12], run[12], cal[12];
-  snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(config::kEmitRateHz));
+  snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(config::kFrameRateHz));
   const CentiVolts r = centiVolts(config::kEngineRunningV);
   snprintf(run, sizeof(run), "%lu.%02lu", r.whole, r.hundredths);
   const unsigned k = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
@@ -292,7 +293,7 @@ size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
   char pids[3 * config::kObdChannelCount + 1] = "";
   size_t at = 0;
   for (size_t i = 0; i < config::kObdPollCount; i++) {
-    if (config::kObdPolls[i].periodMs == 0) continue;
+    if (config::kObdPolls[i].every == 0) continue;
     const obd2::PidDecoder* d = obd2::decoderFor(config::kObdPolls[i].field);
     at += static_cast<size_t>(snprintf(pids + at, sizeof(pids) - at, "%s%02X", at ? "," : "", d->pid));
   }

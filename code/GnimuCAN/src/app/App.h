@@ -35,6 +35,7 @@ class App {
 
   void canJob();
   void emitJob();
+  void sendFrame();
   void powerJob();
   void bleJob();
   void bleCommand();

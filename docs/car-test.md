@@ -277,6 +277,7 @@ Plugged in with the engine off, started, switched off, restarted; one log at the
 
 ## Next run
 
+- **Either car, the beat (25 ms, 40 Hz):** `V` shows `one frame and one multi-PID request every 25 ms (40 Hz)`; the schedule lists RPM, Throttle and Pedal every 25 ms, the busiest request with 4; Monitor shows about 40 frames a second, waiting and polling; `late cycles` near 0 (on the Santa Cruz, whose two-frame replies take about 19 ms, especially); BLE `failed` 0 and `max send` under about 1 ms; AutoXDL records about 40 rows a second.
 - **Either car:** at a switch-off, `multi-PID requests failed with the engine stopped (0 rpm) - keeping them` rather than a fall back, if a shutdown ever goes that way.
 
 ---

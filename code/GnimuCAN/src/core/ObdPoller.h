@@ -31,7 +31,7 @@ struct PollerConfig {
   uint8_t silentAfter;      // timeouts in a row before a channel counts as not answering
   uint32_t silentRetryMs;   // ... and is asked this often until it answers again
   uint8_t askEveryoneAfter; // timeouts in a row, with no reply yet, before switching to 0x7DF
-  uint32_t cycleMs;         // multi-PID polling: one request per cycle
+  uint32_t cycleMs;         // multi-PID polling: one request per cycle (beat())
   uint8_t maxPerRequest;    // ... of up to this many PIDs; 1: one PID per request, always
   uint8_t fallBackAfter;    // multi-PID failures in a row before one PID per request
 };
@@ -71,7 +71,7 @@ struct BundleStats {
   uint32_t pidsAsked;   // across all requests
   uint32_t replies;     // complete, split replies
   uint32_t failures;
-  uint32_t late;        // cycles that started more than a cycle late, the schedule restarted from then
+  uint32_t late;        // beats that came while the last request was still waiting
 };
 
 enum class ChannelState : uint8_t {
@@ -111,9 +111,13 @@ struct PollChannel {
 // Replies count only from the polled ECU.
 //
 // Once every channel's support is known and the ECU has answered, it asks
-// for several PIDs per request, on a fixed schedule: one request every
-// cycle, carrying each channel whose turn it is (ObdSchedule.h). A channel
-// due when a request is already full goes in the next. The reply may be
+// for several PIDs per request, on a fixed schedule: one request each cycle,
+// carrying each channel whose turn it is (ObdSchedule.h). The caller's clock
+// sets the cycle: it calls beat() once every cycleMs, and the request goes
+// at the next next(). A channel due when a request is already full goes in
+// the next. A beat that comes while the last request is still waiting for
+// its reply counts as late; the request goes as soon as the reply is in, and
+// the beat itself never moves. The reply may be
 // several CAN frames: the caller sends the flow control it asks for
 // (takeFlowControl). A reply that leaves a PID out counts as a timeout for
 // that channel only. A request that times out, a reply that doesn't parse
@@ -167,7 +171,7 @@ class ObdPoller {
     askEveryone_ = askEveryone;
     bundling_ = c_.maxPerRequest > 1;
     scheduled_ = startedBundling_ = fellBack_ = flowControl_ = confirming_ = false;
-    checkAnswered_ = false;
+    checkAnswered_ = beatPending_ = false;
     bundle_ = BundleStats();
     laterRead_ = 0;
     bundleFailuresInRow_ = 0;
@@ -193,6 +197,26 @@ class ObdPoller {
       lastAskedMs_[i] = nowMs - c.targetPeriodMs;  // every channel due at once
     }
     applyBitmap(0x00, supportBitmap);
+  }
+
+  // One cycle's beat, from the caller's clock: once every cycleMs. With
+  // several PIDs per request, it marks the channels whose turn it is, and the
+  // next next() sends them. Before multi-PID polling can start (support still
+  // being read, or nothing answered yet), and after it falls back, it does
+  // nothing.
+  void beat() {
+    if (!bundling_ || !answered_ || !supportKnown()) return;
+    if (!scheduled_) startSchedule();
+    // The last beat's request hasn't gone, or its reply isn't in: late. Its
+    // channels stay due and go in the next request.
+    if (beatPending_ || (inFlight_ && bundleCount_ > 0)) bundle_.late++;
+    for (size_t i = 0; i < N; i++) {
+      if (!scheduledChannel(i) || due_[i] || cycle_ % ch_[i].every != ch_[i].offset) continue;
+      due_[i] = true;
+      dueCycle_[i] = cycle_;
+    }
+    cycle_++;
+    beatPending_ = true;
   }
 
   // True, filling `out`, when a request should go now.
@@ -552,24 +576,11 @@ class ObdPoller {
     return send(pick, ch_[pick].pid, nowMs, out);
   }
 
-  // The next multi-PID request, once its cycle has come: the channels whose
-  // turn it is, after any left over from a full request before.
+  // The multi-PID request for the last beat: the channels whose turn it is,
+  // after any left over from a full request before.
   bool nextBundle(uint32_t nowMs, CanFrame& out) {
-    if (!scheduled_) startSchedule(nowMs);
-    if (static_cast<int32_t>(nowMs - nextCycleMs_) < 0) return false;
-    if (nowMs - nextCycleMs_ >= c_.cycleMs) {
-      // More than a cycle behind (a slow reply): carry on from now rather
-      // than catch up in a burst. Every channel keeps its turns.
-      bundle_.late++;
-      nextCycleMs_ = nowMs;
-    }
-    for (size_t i = 0; i < N; i++) {
-      if (!scheduledChannel(i) || due_[i] || cycle_ % ch_[i].every != ch_[i].offset) continue;
-      due_[i] = true;
-      dueCycle_[i] = cycle_;
-    }
-    cycle_++;
-    nextCycleMs_ += c_.cycleMs;
+    if (!beatPending_) return false;
+    beatPending_ = false;
     // Up to maxPerRequest of the due channels: the longest waiting first,
     // then in table order.
     uint8_t pids[obd2::kMaxPidsPerRequest];
@@ -605,7 +616,7 @@ class ObdPoller {
     return ch_[i].every > 0 && (ch_[i].state == ChannelState::Polling || ch_[i].state == ChannelState::Silent);
   }
 
-  void startSchedule(uint32_t nowMs) {
+  void startSchedule() {
     uint32_t every[N];
     uint32_t offset[N];
     bool active[N];
@@ -622,7 +633,6 @@ class ObdPoller {
     }
     scheduled_ = startedBundling_ = bundle_.active = true;
     cycle_ = 0;
-    nextCycleMs_ = nowMs;
   }
 
   void record(PollChannel& c, const uint8_t* data, uint8_t len, uint32_t replyMs, uint32_t nowMs) {
@@ -693,7 +703,7 @@ class ObdPoller {
   size_t checkChannel_ = N;
   BundleStats bundle_ = {};
   uint32_t cycle_ = 0;
-  uint32_t nextCycleMs_ = 0;
+  bool beatPending_ = false;  // a beat whose request hasn't gone yet
   bool due_[N] = {};
   uint32_t dueCycle_[N] = {};
   size_t bundleIndex_[obd2::kMaxPidsPerRequest] = {};

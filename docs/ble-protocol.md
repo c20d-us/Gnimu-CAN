@@ -36,9 +36,9 @@ Capabilities **12** (vehicle and power). Every field not listed here is sent as 
 | Frame field | Block, bit | Offset | Source | Polled every | Valid when answered within |
 |---|---|---|---|---|---|
 | Header | — | 0–7 | Device time, sequence, capabilities, state | — | Always valid |
-| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C` | 20 ms | 1 s |
-| Throttle position | vehicle, 1 | 77 | `0x11` | 20 ms | 1 s |
-| Accelerator pedal position | vehicle, 2 | 79 | `0x49` | 100 ms | 1 s |
+| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C` | 25 ms | 1 s |
+| Throttle position | vehicle, 1 | 77 | `0x11` | 25 ms | 1 s |
+| Accelerator pedal position | vehicle, 2 | 79 | `0x49` | 25 ms | 1 s |
 | Vehicle speed | vehicle, 3 | 81 | `0x0D` | 100 ms | 1 s |
 | Coolant temperature | vehicle, 4 | 83 | `0x05`, or `0x67` when the car lists only that (the Santa Cruz) | 1 s | 3 s |
 | Intake air temperature | vehicle, 5 | 85 | `0x0F` | 1 s | 3 s |
@@ -57,7 +57,7 @@ More vehicle fields come as the firmware polls more PIDs, or reads them some oth
 
 ## Rate
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate. While a client is subscribed, that's 30 Hz, within a target of 30–50 Hz (see [Emit rate](architecture.md#emit-rate)). Every frame carries the latest value of each field.
+Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate: one frame every poll cycle (`kCycleMs`, 25 ms, so 40 Hz) while a client is subscribed. Each frame carries the reply to the previous cycle's request, so every frame has a new sample of RPM, throttle and pedal, all from the same reply, and the latest value of every other field (see [The cycle](architecture.md#the-cycle)).
 
 AutoXDL accepts frames at whatever rate the device sends them and aligns the values to its GNSS source's cadence, with each recorded row carrying the latest value.
 
@@ -109,7 +109,7 @@ Gnimu CAN Protocol
 The schema characteristic returns what the device fills, as defined by the frame spec:
 
 ```json
-{"v":1,"d":"Gnimu-CAN","r":30,"fill":{"vehicle":6911,"power":1}}
+{"v":1,"d":"Gnimu-CAN","r":40,"fill":{"vehicle":6911,"power":1}}
 ```
 
 `vehicle` 6911 is bits 0–7, 9, 11 and 12: every field Gnimu-CAN can fill. It's fixed by the build, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
@@ -124,7 +124,7 @@ The device info characteristic returns the build and current settings, in the [f
 | `vehicle` | `"obd2"` | Vehicle profile |
 | `can` | `"auto 500/250"` | CAN bit rates tried, in order |
 | `probe_kbps` | `500` | Gateway probe bit rate |
-| `emit_hz` | `30` | Frame rate |
+| `emit_hz` | `40` | Frame rate: 1000 / `kCycleMs` |
 | `run_v` | `13.20` | Engine-running threshold, V |
 | `supply_cal` | `1.028` | Supply calibration factor |
 | `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 01 PIDs polled, from `kObdPolls`: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
@@ -133,7 +133,7 @@ It also has the protocol's optional `console` key, listing the [Console](#consol
 
 ```json
 {"v":1,"build":{"rev":"7f7efe5f4d6a","utc":"2026-10-30T17:27:43Z","target":"esp32c6"},
- "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":30,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F"},
+ "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":40,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F"},
  "console":["D","E","V","P","n"]}
 ```
 
