@@ -149,15 +149,14 @@ static void testRealSchedule() {
   uint32_t offset[n];
   bool active[n];
   for (size_t i = 0; i < n; i++) {
-    uint32_t period = config::kHelperPeriodMs;  // the helper channels come last
-    if (i < config::kObdPollCount) period = config::kObdPolls[i].periodMs;
-    active[i] = period > 0;
-    every[i] = period / config::kObdCycleMs;
+    every[i] = config::kHelperEvery;  // the helper channels come last
+    if (i < config::kObdPollCount) every[i] = config::kObdPolls[i].every;
+    active[i] = every[i] > 0;
   }
   const uint32_t busiest = buildSchedule(every, active, n, offset);
   const uint32_t cycles = scheduleCycles(every, active, n);
-  assert(cycles == 250);
-  assert(busiest == 3);
+  assert(cycles == 200);
+  assert(busiest == 4);
   assert(busiest <= config::kObdMaxPidsPerRequest);
   uint32_t most = 0;
   for (uint32_t k = 0; k < cycles; k++) {
@@ -165,7 +164,7 @@ static void testRealSchedule() {
     for (size_t i = 0; i < n; i++)
       if (active[i] && k % every[i] == offset[i]) load++;
     if (load > most) most = load;
-    assert(load >= 2);  // RPM and Throttle, every cycle
+    assert(load >= 3);  // RPM, Throttle and Pedal, every cycle
   }
   assert(most == busiest);
   // The same table, the same schedule.
@@ -249,12 +248,19 @@ static void startBundled(ObdPoller<5>& p, uint32_t now, bool askEveryone = false
   assert(p.supportKnown());
 }
 
+// One cycle's beat, then whatever request it lets go.
+template <size_t N>
+static bool beatNext(ObdPoller<N>& p, uint32_t now, CanFrame& req) {
+  p.beat();
+  return p.next(now, req);
+}
+
 static void testBundledRequests() {
   ObdPoller<5> p(kFive, kBundled);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
-  assert(p.next(now, req));
+  assert(beatNext(p, now, req));
   assert(p.takeStartedBundling() && !p.takeStartedBundling());
   assert(p.bundleStats().active && p.bundleStats().busiest == 3);
   assert(p.channel(0).every == 1 && p.channel(2).every == 5 && p.channel(4).every == 50);
@@ -268,14 +274,15 @@ static void testBundledRequests() {
   assert(p.channel(0).valid && p.channel(0).data[0] == 0x1A && p.channel(0).data[1] == 0xF8);
   assert(p.channel(0).replies == 1 && p.channel(0).replyMsMax == 8);
   assert(p.bundleStats().replies == 1);
-  // The next request waits for its cycle.
-  assert(!p.next(now + 19, req));
-  // The rest of a second of cycles, answered at once: RPM and Throttle in
+  // The next request waits for the next beat, however long that takes.
+  assert(!p.next(now + 19, req) && !p.next(now + 100, req));
+  // The rest of a second of beats, each answered at once: RPM and Throttle in
   // every request, Speed and Fuel in every fifth, Coolant once.
   uint32_t requests = 1;
   uint32_t speed = 0, coolant = 0;
-  for (now += 20; now < 2000; now++) {
-    if (!p.next(now, req)) continue;
+  for (int k = 1; k < 50; k++) {
+    now += 20;
+    assert(beatNext(p, now, req));
     requests++;
     assert(asks(req, 0x0C) && asks(req, 0x11));
     if (asks(req, 0x0D)) speed++;
@@ -295,7 +302,7 @@ static void testFlowControlToThePhysicalAddress() {
   ObdPoller<5> p(kFive, kBundled);
   startBundled(p, 1000, true);
   CanFrame req;
-  assert(p.next(1000, req) && req.id == 0x7DF);
+  assert(beatNext(p, 1000, req) && req.id == 0x7DF);
   CanFrame f[4];
   const size_t n = answer(req, f);
   deliver(p, f, n, 1005);  // checks the flow control's address
@@ -311,14 +318,14 @@ static void testLeftOut() {
   // Throttle left out of three replies: it alone counts timeouts, and stops
   // answering, but keeps its turns; multi-PID polling is fine.
   for (int i = 0; i < 3; i++, now += 20) {
-    assert(p.next(now, req) && asks(req, 0x11));
+    assert(beatNext(p, now, req) && asks(req, 0x11));
     const size_t n = answer(req, f, 0x11);
     deliver(p, f, n, now + 5);
   }
   assert(p.channel(1).timeouts == 3 && p.channel(1).state == ChannelState::Silent);
   assert(p.channel(0).replies == 3 && p.channel(0).timeouts == 0);
   assert(p.bundleStats().failures == 0);
-  assert(p.next(now, req) && asks(req, 0x11));
+  assert(beatNext(p, now, req) && asks(req, 0x11));
   // It answers again.
   deliver(p, f, answer(req, f), now + 5);
   assert(p.channel(1).state == ChannelState::Polling && p.channel(1).replies == 1);
@@ -332,34 +339,34 @@ static void testFallBack() {
   CanFrame f[4];
   // Two timeouts, then a good reply: the count starts over.
   for (int i = 0; i < 2; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
   assert(p.bundleStats().failures == 2 && !p.takeFellBack());
   assert(p.channel(0).timeouts == 0);  // the request failed, not the channels
-  assert(p.next(now, req));
+  assert(beatNext(p, now, req));
   deliver(p, f, answer(req, f), now + 5);
   now += 20;
   // A reply with a PID not asked for, "not supported", a timeout: three in
   // a row.
-  assert(p.next(now, req) && !asks(req, 0x46));
+  assert(beatNext(p, now, req) && !asks(req, 0x46));
   const uint8_t stranger[] = {5, 0x41, 0x0C, 0x1A, 0xF8, 0x46, 0x80};
   p.onFrame(frameOf(0x7E8, stranger, sizeof(stranger)), now + 3);
   assert(p.bundleStats().failures == 3 && p.channel(0).replies == 1);
   now += 20;
-  assert(p.next(now, req));
+  assert(beatNext(p, now, req));
   const uint8_t refused[] = {3, 0x7F, 0x01, 0x12};
   p.onFrame(frameOf(0x7E8, refused, 4), now + 3);
   assert(p.channel(0).state == ChannelState::Polling);  // not refused: the request was
   now += 20;
-  assert(p.next(now, req));
+  assert(beatNext(p, now, req));
   p.checkTimeout(now + 50);
   // Whatever the failures were, one PID alone first: answered, with the
   // engine running, and it falls back, giving the last failure.
   assert(!p.takeFellBack());
   now += 60;
-  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered());
@@ -369,19 +376,19 @@ static void testFallBack() {
   assert(b.fellBack && !b.active && b.fault == BundleFault::Timeout && b.failures == 5);
   // One PID per request from now on.
   now += 60;
-  assert(p.next(now, req) && req.data[0] == 2);
+  assert(beatNext(p, now, req) && req.data[0] == 2);
 }
 
 static void testBusyIsNotAFailure() {
   ObdPoller<5> p(kFive, kBundled);
   startBundled(p, 1000);
   CanFrame req;
-  assert(p.next(1000, req));
+  assert(beatNext(p, 1000, req));
   const uint8_t busy[] = {3, 0x7F, 0x01, 0x21};
   p.onFrame(frameOf(0x7E8, busy, 4), 1003);
   assert(p.bundleStats().failures == 0);
   // Response pending: still waiting, past the usual timeout.
-  assert(p.next(1020, req));
+  assert(beatNext(p, 1020, req));
   const uint8_t pending[] = {3, 0x7F, 0x01, 0x78};
   p.onFrame(frameOf(0x7E8, pending, 4), 1060);
   p.checkTimeout(1090);
@@ -396,15 +403,27 @@ static void testLateCycles() {
   startBundled(p, now);
   CanFrame req;
   CanFrame f[4];
-  assert(p.next(now, req));
-  // A reply 45 ms later: the next cycle goes at once, from then on, with no
-  // burst to catch up.
-  deliver(p, f, answer(req, f), now + 45);
-  assert(p.next(now + 45, req));
+  assert(beatNext(p, now, req));
+  // A reply slower than a cycle: the beat that comes meanwhile is late, and
+  // its request goes as soon as the reply is in.
+  p.beat();
   assert(p.bundleStats().late == 1);
-  deliver(p, f, answer(req, f), now + 50);
-  assert(!p.next(now + 64, req));
-  assert(p.next(now + 65, req));
+  assert(!p.next(now + 20, req));
+  deliver(p, f, answer(req, f), now + 30);
+  assert(p.next(now + 30, req));
+  // Answered in time: nothing more until the next beat, which hasn't moved.
+  deliver(p, f, answer(req, f), now + 35);
+  assert(!p.next(now + 39, req));
+  assert(beatNext(p, now + 40, req));
+  assert(p.bundleStats().late == 1);
+  // Two beats with no request between (a reply very late): both are late,
+  // and their channels go together in the one request that follows.
+  p.beat();
+  p.beat();
+  assert(p.bundleStats().late == 3);
+  deliver(p, f, answer(req, f), now + 75);
+  assert(p.next(now + 75, req) && asks(req, 0x0C));
+  assert(!p.next(now + 79, req));
 }
 
 static void testFullRequestCarriesOver() {
@@ -415,15 +434,17 @@ static void testFullRequestCarriesOver() {
   ObdPoller<3> p(three, two);
   p.start(0x7E0, kSupport, 1000);
   CanFrame req;
-  // The first request goes one PID at a time, until the ECU answers.
-  assert(p.next(1000, req) && req.data[0] == 2);
+  // The first request goes one PID at a time, until the ECU answers; a beat
+  // before then does nothing.
+  assert(beatNext(p, 1000, req) && req.data[0] == 2);
+  assert(p.bundleStats().late == 0 && !p.bundleStats().active);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), 1005);
-  assert(p.next(1010, req) && req.data[0] == 3);
+  assert(beatNext(p, 1010, req) && req.data[0] == 3);
   assert(asks(req, 0x0C) && asks(req, 0x11) && !asks(req, 0x0D));
   const uint8_t r1[] = {6, 0x41, 0x0C, 0x1A, 0xF8, 0x11, 0x40};
   p.onFrame(frameOf(0x7E8, r1, 7), 1015);
-  assert(p.next(1030, req) && asks(req, 0x0D) && asks(req, 0x0C) && !asks(req, 0x11));
+  assert(beatNext(p, 1030, req) && asks(req, 0x0D) && asks(req, 0x0C) && !asks(req, 0x11));
 }
 
 // All five channels every cycle, so every reply spans two frames.
@@ -433,7 +454,7 @@ static const PollChannelConfig kFiveFast[] = {
 // A reply's first frame, then nothing: the flow control didn't get through.
 static void stallAfterFirst(ObdPoller<5>& p, uint32_t& now) {
   CanFrame req;
-  assert(p.next(now, req) && req.data[0] == 6);
+  assert(beatNext(p, now, req) && req.data[0] == 6);
   CanFrame f[4];
   assert(answer(req, f) == 2);
   p.onFrame(f[0], now + 5);
@@ -454,14 +475,14 @@ static void testNothingAfterFlowControl() {
   for (int i = 0; i < 3; i++) stallAfterFirst(p, now);
   assert(!p.takeFellBack());
   CanFrame req;
-  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   p.settleCheck(true);
   assert(p.takeFellBack());
   const BundleStats& b = p.bundleStats();
   assert(b.fellBack && b.fault == BundleFault::NoRest && b.failures == 3);
-  assert(p.next(now + 20, req) && req.data[0] == 2);
+  assert(beatNext(p, now + 20, req) && req.data[0] == 2);
 }
 
 static void testMixedFailuresEngineStopped() {
@@ -475,19 +496,19 @@ static void testMixedFailuresEngineStopped() {
   stallAfterFirst(p, now);
   CanFrame req;
   for (int i = 0; i < 2; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
   assert(!p.takeFellBack());
-  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x00, 0x00};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered());
   p.settleCheck(false);
   assert(!p.takeFellBack() && p.bundleStats().active);
   now += 60;
-  assert(p.next(now, req) && req.data[0] > 2);
+  assert(beatNext(p, now, req) && req.data[0] > 2);
 }
 
 static void testLostPartWayIsATimeout() {
@@ -498,7 +519,7 @@ static void testLostPartWayIsATimeout() {
   startBundled(p, now);
   for (int i = 0; i < 3; i++) {
     CanFrame req;
-    assert(p.next(now, req));
+    assert(beatNext(p, now, req));
     // A 19-byte reply: three frames, the last never sent.
     uint8_t payload[19] = {0x41, 0x0C, 0x1A, 0xF8, 0x11, 0x40, 0x0D, 0x40, 0x2F, 0x40, 0x05, 0x40};
     CanFrame f[4];
@@ -515,7 +536,7 @@ static void testLostPartWayIsATimeout() {
   // is there and doesn't take multi-PID requests.
   assert(!p.takeFellBack());
   CanFrame req;
-  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered() && !p.takeFellBack());
@@ -524,11 +545,11 @@ static void testLostPartWayIsATimeout() {
   p.settleCheck(true);
   assert(!p.checkAnswered() && p.takeFellBack());
   assert(p.bundleStats().fault == BundleFault::Timeout);
-  assert(p.next(now + 100, req) && req.data[0] == 2);
+  assert(beatNext(p, now + 100, req) && req.data[0] == 2);
   // A new session tries multi-PID requests again.
   startBundled(p, now + 1000);
   assert(!p.bundleStats().fellBack);
-  assert(p.next(now + 1000, req) && req.data[0] > 2);
+  assert(beatNext(p, now + 1000, req) && req.data[0] > 2);
 }
 
 static void testEngineStoppedKeepsMultiPid() {
@@ -541,11 +562,11 @@ static void testEngineStoppedKeepsMultiPid() {
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(p.next(now, req) && req.data[0] == 2 && req.data[2] == 0x11);
+  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x11);
   const uint8_t thr[] = {3, 0x41, 0x11, 0x00};
   p.onFrame(frameOf(0x7E8, thr, 4), now + 5);
   assert(p.checkAnswered());
@@ -555,11 +576,11 @@ static void testEngineStoppedKeepsMultiPid() {
   // enough to ask again.
   now += 60;
   for (int i = 0; i < 2; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(p.next(now, req) && req.data[0] > 2);
+  assert(beatNext(p, now, req) && req.data[0] > 2);
 }
 
 static void testCarGoingQuietKeepsMultiPid() {
@@ -570,28 +591,28 @@ static void testCarGoingQuietKeepsMultiPid() {
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(p.next(now, req) && req.data[0] == 2);
+  assert(beatNext(p, now, req) && req.data[0] == 2);
   p.checkTimeout(now + 50);
   now += 60;
   assert(!p.takeFellBack() && p.bundleStats().active && !p.bundleStats().fellBack);
   assert(p.bundleStats().failures == 3);
   // Still multi-PID; and if the car comes back, it carries on.
-  assert(p.next(now, req) && req.data[0] > 2);
+  assert(beatNext(p, now, req) && req.data[0] > 2);
   CanFrame f[4];
   deliver(p, f, answer(req, f), now + 5);
   assert(p.bundleStats().replies == 1);
   // Two more timeouts don't fall back either: the count started over.
   now += 60;
   for (int i = 0; i < 2; i++) {
-    assert(p.next(now, req) && req.data[0] > 2);
+    assert(beatNext(p, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(p.next(now, req) && req.data[0] > 2);
+  assert(beatNext(p, now, req) && req.data[0] > 2);
 }
 
 static void testBusyConfirmsTheEcu() {
@@ -601,11 +622,11 @@ static void testBusyConfirmsTheEcu() {
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(p.next(now, req));
+    assert(beatNext(p, now, req));
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(p.next(now, req) && req.data[0] == 2);
+  assert(beatNext(p, now, req) && req.data[0] == 2);
   const uint8_t busy[] = {3, 0x7F, 0x01, 0x21};
   p.onFrame(frameOf(0x7E8, busy, 4), now + 3);
   assert(p.checkAnswered());
@@ -621,11 +642,11 @@ static void testNewSessionWithARequestInFlight() {
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
-  assert(p.next(now, req) && req.data[0] > 2);  // in flight, never answered
+  assert(beatNext(p, now, req) && req.data[0] > 2);  // in flight, never answered
   now += 3000;
   startBundled(p, now);
   assert(p.bundleStats().failures == 0);
-  assert(p.next(now, req) && req.data[0] > 2);  // multi-PID straight away
+  assert(beatNext(p, now, req) && req.data[0] > 2);  // multi-PID straight away
   CanFrame f[4];
   deliver(p, f, answer(req, f), now + 5);
   assert(p.bundleStats().replies == 1 && p.bundleStats().failures == 0);
@@ -637,7 +658,7 @@ static void testOnePidOnly() {
   ObdPoller<5> p(kFive, one);
   p.start(0x7E0, kSupport | 1u, 1000);
   CanFrame req;
-  assert(p.next(1000, req));
+  assert(beatNext(p, 1000, req));
   p.onFrame(bitmapReply(0x20, kSupport20), 1005);
   for (uint32_t now = 1010; now < 1200; now += 10) {
     if (!p.next(now, req)) continue;

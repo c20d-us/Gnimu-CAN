@@ -16,12 +16,17 @@
 namespace gnimu {
 namespace config {
 
+// The cycle
+
+// The device's one beat (docs/architecture.md, The cycle): every kCycleMs it
+// sends a Gnimu protocol frame, while a client is subscribed, and asks for the
+// next multi-PID request. So this sets the frame rate (25 ms is 40 Hz) and
+// how often the fastest channels are polled; kObdPolls gives every other
+// channel's rate as a multiple of it. 20-1000 ms.
+constexpr uint32_t kCycleMs = 25;
+
 // BLE
 
-// Gnimu protocol frames sent per second while a client is subscribed. The target is
-// 30-50, above the GNSS rate of the app's own position source
-// (docs/architecture.md, Emit rate).
-constexpr uint32_t kEmitRateHz = 30;
 // Advertised name is "<prefix> <10-digit device ID>"; the prefix is also the
 // Device Information model string and the schema's product name.
 constexpr char kBleNamePrefix[] = "Gnimu-CAN";
@@ -51,44 +56,44 @@ constexpr uint32_t kGatewayProbeBitrate = 500000;
 
 // OBD-II polling
 
-// Multi-PID polling (docs/architecture.md, Polling): one request every
-// kObdCycleMs, asking for each channel whose turn it is, up to
+// Multi-PID polling (docs/architecture.md, Polling): one request every cycle
+// (kCycleMs), asking for each channel whose turn it is, up to
 // kObdMaxPidsPerRequest at once. 1 asks for one PID per request, always.
 // A car that can't take several PIDs per request falls back to one by itself.
-constexpr uint32_t kObdCycleMs = 20;
 constexpr uint32_t kObdMaxPidsPerRequest = 6;
 
-// The Mode 01 channels: which to poll and how often. A period of 0 turns a
-// channel off; any other is a whole number of cycles (kObdCycleMs). With
-// several PIDs per request, a channel is in every period / cycle'th request,
-// so its rate is exact while the car answers within a cycle. One PID per
-// request, the periods are targets: the car's reply rate is shared between
-// the channels. The D report and status line show the rate each one actually
-// gets. Order matters: ECU discovery prefers the ECU supporting the first
-// channels, and the status line shows the first four polled. How each PID
-// decodes is fixed by the standard (src/core/Obd2Pids.h).
+// The Mode 01 channels: which to poll and how often, in cycles: 1 is every
+// cycle, 4 every fourth, and so on; 0 turns a channel off. Changing kCycleMs
+// scales them all. With several PIDs per request, a channel is in every
+// every'th request, so its rate is exact while the car answers within a
+// cycle. One PID per request, the rates are targets: the car's reply rate is
+// shared between the channels. The startup log gives each channel's period in
+// ms, and the D report and status line the rate each one actually gets. Order
+// matters: ECU discovery prefers the ECU supporting the first channels, and
+// the status line shows the first four polled. How each PID decodes is fixed
+// by the standard (src/core/Obd2Pids.h).
 struct ObdPoll {
   gnimu_frame::v1::Field field;
-  uint32_t periodMs;
+  uint32_t every;  // cycles
 };
 using F = gnimu_frame::v1::Field;
 constexpr ObdPoll kObdPolls[] = {
-    {F::EngineSpeed, 20},            // PID 0C, 50 Hz
-    {F::ThrottlePosition, 20},       // PID 11, 50 Hz
-    {F::AcceleratorPedal, 100},      // PID 49, 10 Hz
-    {F::VehicleSpeed, 100},          // PID 0D, 10 Hz
-    {F::Boost, 100},                 // PID 0B minus 33 (read every 5 s), 10 Hz
-    {F::CoolantTemp, 1000},          // PID 05, 1 Hz
-    {F::IntakeAirTemp, 1000},        // PID 0F, 1 Hz
-    {F::OilTemp, 1000},              // PID 5C, 1 Hz
-    {F::ChargeAirCoolerTemp, 1000},  // PID 77, 1 Hz
-    {F::AmbientTemp, 5000},          // PID 46, every 5 s
-    {F::FuelLevel, 5000},            // PID 2F, every 5 s
+    {F::EngineSpeed, 1},           // PID 0C, every cycle (25 ms, 40 Hz)
+    {F::ThrottlePosition, 1},      // PID 11, every cycle
+    {F::AcceleratorPedal, 1},      // PID 49, every cycle
+    {F::VehicleSpeed, 4},          // PID 0D, 100 ms
+    {F::Boost, 4},                 // PID 0B minus 33 (read every 5 s), 100 ms
+    {F::CoolantTemp, 40},          // PID 05, 1 s
+    {F::IntakeAirTemp, 40},        // PID 0F, 1 s
+    {F::OilTemp, 40},              // PID 5C, 1 s
+    {F::ChargeAirCoolerTemp, 40},  // PID 77, 1 s
+    {F::AmbientTemp, 200},         // PID 46, 5 s
+    {F::FuelLevel, 200},           // PID 2F, 5 s
 };
-// Several PIDs per request: 50 requests a second, the busiest carrying 3
-// PIDs. One PID per request, these ask for about 135 a second, more than the
+// Several PIDs per request: 40 requests a second, the busiest carrying 4
+// PIDs. One PID per request, these ask for about 145 a second, more than the
 // M2 answers (69 a second, docs/car-test.md): each channel then gets a share
-// in proportion to its period.
+// in proportion to its rate.
 // At most this many requests a second across all channels, whatever the
 // periods add up to, so the car's diagnostic bus never sees more.
 constexpr uint32_t kMaxObdRequestsPerSec = 100;
