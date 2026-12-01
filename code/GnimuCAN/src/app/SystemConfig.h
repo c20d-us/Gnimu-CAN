@@ -30,7 +30,7 @@ namespace config {
 // within about a millisecond.
 constexpr uint32_t kCanPeriodUs = 1000;
 constexpr uint32_t kCanBudgetUs = 1000;
-// The beat (docs/architecture.md, The cycle): every cycle, a Gnimu protocol
+// The heartbeat (docs/architecture.md, The cycle): every cycle, a Gnimu protocol
 // frame while a client is subscribed, then the next multi-PID request.
 constexpr uint32_t kEmitPeriodUs = kCycleMs * 1000;
 // Frames a second, rounded, for the schema, Device info and the V command.
