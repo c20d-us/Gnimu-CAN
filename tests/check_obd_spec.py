@@ -16,7 +16,7 @@ import re
 import sys
 
 here = pathlib.Path(__file__).resolve().parent
-header = here.parent / "code/GnimuCAN/src/core/Obd2Pids.h"
+header = here.parent / "code/GnimuOBD/src/core/Obd2Pids.h"
 spec = here.parent.parent / "Gnimu-protocol/spec/frame-v1.json"
 
 if not spec.exists():

@@ -14,7 +14,7 @@
 
 #include <initializer_list>
 
-#include "../code/GnimuCAN/src/app/VehicleLink.h"
+#include "../code/GnimuOBD/src/app/VehicleLink.h"
 
 using namespace gnimu;
 using namespace gnimu::vehicle;

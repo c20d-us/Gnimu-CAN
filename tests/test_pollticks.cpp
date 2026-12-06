@@ -12,7 +12,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/PollTicks.h"
+#include "../code/GnimuOBD/src/core/PollTicks.h"
 
 using namespace gnimu;
 using F = gnimu_frame::v1::Field;

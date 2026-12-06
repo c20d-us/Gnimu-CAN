@@ -46,7 +46,7 @@ uint32_t profileFillMask(const vehicle::Profile& p) {
   return m;
 }
 
-// The fields Gnimu-CAN fills, for the schema's fill masks: what the bound
+// The fields Gnimu-OBD fills, for the schema's fill masks: what the bound
 // profile fills on its car, and what obd2 fills on any other.
 uint32_t vehicleFillMask(const vehicle::Profile& bound) {
   return profileFillMask(bound) | profileFillMask(vehicle::kObd2);
@@ -255,7 +255,7 @@ void Diagnostics::printProtocol() {
 }
 
 size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
-  // The fields Gnimu-CAN fills, in packet order (by offset).
+  // The fields Gnimu-OBD fills, in packet order (by offset).
   struct Channel {
     char name[32];
     const char* type;
@@ -312,7 +312,7 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
   for (size_t i = 0; i < n; i++)
     if (detail::displayWidth(channels[i].name) > wName) wName = detail::displayWidth(channels[i].name);
   detail::Out o{buf, cap, 0};
-  o.put("Gnimu CAN Protocol\n");
+  o.put("Gnimu-OBD Protocol\n");
   o.put("  Service         %s\n", kGnimuServiceUuid);
   o.put("  Notify          %s\n", kGnimuFrameV1Uuid);
   o.put("  Packet length   %u\n\n", static_cast<unsigned>(frame::kFrameBytes));

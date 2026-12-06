@@ -6,7 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/SupplyMonitor.h"
+#include "../code/GnimuOBD/src/core/SupplyMonitor.h"
 
 using namespace gnimu;
 

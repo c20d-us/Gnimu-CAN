@@ -15,7 +15,7 @@
 
 #include <initializer_list>
 
-#include "../code/GnimuCAN/src/core/DidPoller.h"
+#include "../code/GnimuOBD/src/core/DidPoller.h"
 
 using namespace gnimu;
 using F = gnimu_frame::v1::Field;

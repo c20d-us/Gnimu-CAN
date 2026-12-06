@@ -11,7 +11,7 @@
 
 #include <string>
 
-#include "../code/GnimuCAN/src/core/ConsoleReply.h"
+#include "../code/GnimuOBD/src/core/ConsoleReply.h"
 
 using namespace gnimu;
 

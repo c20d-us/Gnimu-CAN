@@ -6,7 +6,7 @@
 
 // System constants: the values the firmware's timing, safety and hardware
 // handling depend on, as opposed to the settings chosen for a build. Those
-// are in Config.h next to GnimuCAN.ino, included here first so code includes
+// are in Config.h next to GnimuOBD.ino, included here first so code includes
 // only this file. The checks at the end cover both.
 
 #include <stddef.h>

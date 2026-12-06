@@ -5,7 +5,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/StatusLed.h"
+#include "../code/GnimuOBD/src/core/StatusLed.h"
 
 using namespace gnimu;
 

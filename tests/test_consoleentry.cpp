@@ -8,7 +8,7 @@
 
 #include <initializer_list>
 
-#include "../code/GnimuCAN/src/core/ConsoleEntry.h"
+#include "../code/GnimuOBD/src/core/ConsoleEntry.h"
 
 using namespace gnimu;
 

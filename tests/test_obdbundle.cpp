@@ -14,11 +14,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../code/GnimuCAN/src/app/SystemConfig.h"
-#include "../code/GnimuCAN/src/core/IsoTp.h"
-#include "../code/GnimuCAN/src/core/Obd2.h"
-#include "../code/GnimuCAN/src/core/ObdPoller.h"
-#include "../code/GnimuCAN/src/core/PollTicks.h"
+#include "../code/GnimuOBD/src/app/SystemConfig.h"
+#include "../code/GnimuOBD/src/core/IsoTp.h"
+#include "../code/GnimuOBD/src/core/Obd2.h"
+#include "../code/GnimuOBD/src/core/ObdPoller.h"
+#include "../code/GnimuOBD/src/core/PollTicks.h"
 
 using namespace gnimu;
 

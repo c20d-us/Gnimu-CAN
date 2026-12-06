@@ -10,8 +10,8 @@
 #if CONFIG_IDF_TARGET_ESP32C6
 #include "esp32c6/BoardConfig.h"
 #else
-#error "Gnimu-CAN builds for the ESP32-C6 (Seeed XIAO ESP32C6) only"
+#error "Gnimu-OBD builds for the ESP32-C6 (Seeed XIAO ESP32C6) only"
 #endif
 #else
-#error "Gnimu-CAN builds for the ESP32-C6 (Seeed XIAO ESP32C6) only"
+#error "Gnimu-OBD builds for the ESP32-C6 (Seeed XIAO ESP32C6) only"
 #endif

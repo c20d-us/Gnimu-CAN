@@ -5,8 +5,8 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/ResetReason.h"
-#include "../code/GnimuCAN/src/core/RunStateMachine.h"
+#include "../code/GnimuOBD/src/core/ResetReason.h"
+#include "../code/GnimuOBD/src/core/RunStateMachine.h"
 
 using namespace gnimu;
 

@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../code/GnimuCAN/src/core/DeviceId.h"
+#include "../code/GnimuOBD/src/core/DeviceId.h"
 
 using namespace gnimu;
 

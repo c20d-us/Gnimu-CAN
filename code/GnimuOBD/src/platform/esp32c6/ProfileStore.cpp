@@ -15,7 +15,8 @@
 namespace gnimu {
 
 namespace {
-// The NVS namespace and keys.
+// The NVS namespace and keys. "gnimucan", from before the firmware was
+// Gnimu-OBD: kept, so a binding saved by an earlier build carries over.
 constexpr const char* kNamespace = "gnimucan";
 constexpr const char* kProfileKey = "profile";
 constexpr const char* kVinKey = "vin";

@@ -12,11 +12,11 @@
 
 #include <initializer_list>
 
-#include "../code/GnimuCAN/src/core/BleJson.h"
-#include "../code/GnimuCAN/src/core/BuildInfo.h"
-#include "../code/GnimuCAN/src/core/ConsoleHelp.h"
-#include "../code/GnimuCAN/src/core/Report.h"
-#include "../code/GnimuCAN/src/core/StatusLine.h"
+#include "../code/GnimuOBD/src/core/BleJson.h"
+#include "../code/GnimuOBD/src/core/BuildInfo.h"
+#include "../code/GnimuOBD/src/core/ConsoleHelp.h"
+#include "../code/GnimuOBD/src/core/Report.h"
+#include "../code/GnimuOBD/src/core/StatusLine.h"
 
 using namespace gnimu;
 
@@ -235,8 +235,8 @@ static void testStatusLineFits() {
 static void testSchemaJson() {
   const FillMask fills[] = {{"vehicle", 3}, {"power", 1}};
   char buf[kBleJsonMaxBytes];
-  formatSchemaJson(buf, sizeof(buf), 1, "Gnimu-CAN", 20, fills, 2);
-  assert(strcmp(buf, "{\"v\":1,\"d\":\"Gnimu-CAN\",\"r\":20,\"fill\":{\"vehicle\":3,\"power\":1}}") == 0);
+  formatSchemaJson(buf, sizeof(buf), 1, "Gnimu-OBD", 20, fills, 2);
+  assert(strcmp(buf, "{\"v\":1,\"d\":\"Gnimu-OBD\",\"r\":20,\"fill\":{\"vehicle\":3,\"power\":1}}") == 0);
 }
 
 static void testDeviceInfoJson() {

@@ -137,7 +137,7 @@ inline const char* restartReasonText(RestartReason r) {
 
 // The Gnimu protocol frame header's state code: 1 starting, 2 running, 3 waiting,
 // 4 fault. The protocol's "running" is the same for every Gnimu device;
-// Gnimu-CAN's Polling state sends it.
+// Gnimu-OBD's Polling state sends it.
 inline uint8_t frameStateCode(RunState s) {
   switch (s) {
     case RunState::Starting:

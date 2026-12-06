@@ -4,7 +4,7 @@
 
 #pragma once
 
-// Gnimu-CAN settings: the values chosen for a build. Each one is checked when
+// Gnimu-OBD settings: the values chosen for a build. Each one is checked when
 // the firmware compiles (src/app/SystemConfig.h), so a value out of range
 // fails the build with a message saying why. The constants the firmware's
 // timing and safety depend on are in src/app/SystemConfig.h, not here.
@@ -20,7 +20,7 @@ namespace config {
 
 // Advertised name is "<prefix> <10-digit device ID>"; the prefix is also the
 // Device Information model string and the schema's product name.
-constexpr char kBleNamePrefix[] = "Gnimu-CAN";
+constexpr char kBleNamePrefix[] = "Gnimu-OBD";
 // Device Information manufacturer string.
 constexpr char kBleManufacturer[] = "Gnimu Labs";
 

@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../code/GnimuCAN/src/core/Obd2Pids.h"
+#include "../code/GnimuOBD/src/core/Obd2Pids.h"
 
 using namespace gnimu;
 using F = gnimu_frame::v1::Field;

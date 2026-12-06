@@ -29,20 +29,20 @@
 //
 // Any other PID gets no answer, as on a real car. In "broadcast" mode it also
 // sends a frame on 0x100 every 10 ms, the kind of chatter an ungatewayed bus
-// carries, so Gnimu-CAN's listen-only rate check has something to hear. In
+// carries, so Gnimu-OBD's listen-only rate check has something to hear. In
 // "gateway" mode it stays silent until asked, like an OBD port behind a
 // gateway. With SECOND on, a transmission ECU answers too, on 0x7E9 and
 // before the engine, supporting neither RPM nor throttle. If its controller goes bus-off, it restarts it by itself, as a
 // real ECU would, and says so.
 //
 // Console commands (end with Enter):
-//   GATEWAY       silent until asked (Gnimu-CAN must use its gateway probe)
-//   BROADCAST     chatter on 0x100 (Gnimu-CAN finds the rate by listening)
+//   GATEWAY       silent until asked (Gnimu-OBD must use its gateway probe)
+//   BROADCAST     chatter on 0x100 (Gnimu-OBD finds the rate by listening)
 //   RATE 500      or RATE 250: the bus bit rate, kbit/s
 //   DELAY n       wait n ms (0-100) before each reply
 //   OFF / ON      stop answering entirely (the car switched off), or resume
 //   HIDE / SHOW   leave RPM (0C) and throttle (11) out of the supported list
-//                 and don't answer them (an ECU with nothing Gnimu-CAN polls),
+//                 and don't answer them (an ECU with nothing Gnimu-OBD polls),
 //                 or put them back
 //   MUTE / UNMUTE keep the chatter going but ignore every request (a bus with
 //                 traffic where no ECU answers OBD), or answer again
@@ -112,7 +112,7 @@ bool startCan() {
   const twai_timing_config_t t250 = TWAI_TIMING_CONFIG_250KBITS();
   const twai_timing_config_t timing = bitrate == 250000 ? t250 : t500;
   // No-ACK mode: our frames complete even when nothing acknowledges them. On a
-  // two-node bench, Gnimu-CAN listening silently can't acknowledge, and a
+  // two-node bench, Gnimu-OBD listening silently can't acknowledge, and a
   // normal-mode sender would abort every frame with an error flag and retry,
   // so the listener would never receive one. On a car, other ECUs acknowledge.
   // This node still acknowledges frames it receives.
@@ -357,7 +357,7 @@ void setup() {
   pinMode(kSilentPin, OUTPUT);
   digitalWrite(kSilentPin, LOW);
 
-  // Never block on a USB host that isn't reading (see Gnimu-CAN's
+  // Never block on a USB host that isn't reading (see Gnimu-OBD's
   // docs/architecture.md, Console).
   Serial.setTxTimeoutMs(0);
   Serial.begin(115200);
@@ -377,7 +377,7 @@ void loop() {
   const uint32_t now = millis();
 
   // Bus-off: the controller has switched itself off after too many failed
-  // transmissions (on the bench, when RATE changes while Gnimu-CAN is still
+  // transmissions (on the bench, when RATE changes while Gnimu-OBD is still
   // active at the old rate and error-frames everything sent). A real ECU
   // recovers, so this does too: restart the controller once a second.
   static uint32_t lastBusOffCheck = 0;

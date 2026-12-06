@@ -10,7 +10,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/BusSearch.h"
+#include "../code/GnimuOBD/src/core/BusSearch.h"
 
 using namespace gnimu;
 

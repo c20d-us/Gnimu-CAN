@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "../code/GnimuCAN/src/app/VehicleLink.h"
+#include "../code/GnimuOBD/src/app/VehicleLink.h"
 
 namespace gnimu {
 namespace fake {

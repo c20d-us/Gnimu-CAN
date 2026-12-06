@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../code/GnimuCAN/src/core/ObdDiscovery.h"
+#include "../code/GnimuOBD/src/core/ObdDiscovery.h"
 
 using namespace gnimu;
 
