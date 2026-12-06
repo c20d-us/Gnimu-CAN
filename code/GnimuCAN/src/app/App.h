@@ -7,9 +7,8 @@
 #include "../core/ConsoleReply.h"
 #include "../core/DeviceStatus.h"
 #include "../core/BusSearch.h"
-#include "../core/ObdDiscovery.h"
-#include "../core/ObdPoller.h"
 #include "../core/ProbePolicy.h"
+#include "../core/RepeatLog.h"
 #include "../core/ResetReason.h"
 #include "../core/RunStateMachine.h"
 #include "../core/Scheduler.h"
@@ -20,6 +19,7 @@
 #include "Console.h"
 #include "Diagnostics.h"
 #include "SystemConfig.h"
+#include "VehicleLink.h"
 
 namespace gnimu {
 
@@ -31,9 +31,10 @@ class App {
 
  private:
   // Job ids: indices into kJobSpecs and the scheduler, in priority order.
-  enum : size_t { kCanJob, kEmitJob, kPowerJob, kBleJob, kLedJob, kConsoleJob, kJobs };
+  enum : size_t { kCanJob, kPollJob, kEmitJob, kPowerJob, kBleJob, kLedJob, kConsoleJob, kJobs };
 
   void canJob();
+  void pollJob();
   void emitJob();
   void sendFrame();
   void powerJob();
@@ -46,6 +47,7 @@ class App {
   // compile time (id order, names, positive periods).
   static constexpr JobSpec<App> kJobSpecs[kJobs] = {
       {kCanJob, "can", config::kCanPeriodUs, config::kCanBudgetUs, &App::canJob},
+      {kPollJob, "poll", config::kPollPeriodUs, config::kPollBudgetUs, &App::pollJob},
       {kEmitJob, "emit", config::kEmitPeriodUs, config::kEmitBudgetUs, &App::emitJob},
       {kPowerJob, "power", config::kPowerPeriodUs, config::kPowerBudgetUs, &App::powerJob},
       {kBleJob, "ble", config::kBlePeriodUs, config::kBleBudgetUs, &App::bleJob},
@@ -72,31 +74,28 @@ class App {
   void listenAt(uint32_t bitrate);
   // Clean frames confirm a rate: heard by listening, or answered a probe.
   void confirmTraffic(uint32_t bitrate);
-  // Gateway probe and ECU discovery each send a request and return; later
-  // can-job runs take the replies or time them out (continueStep), so
-  // nothing waits inside a job.
+  // The can job's work; canJob() then works out the vehicle activity.
+  void canWork(uint32_t nowMs);
+  // The gateway probe sends its request and returns; later can-job runs take
+  // the reply or time it out (continueStep), so nothing waits inside a job.
   void makeProbe();
-  // Asks the bus for its ECUs (Mode 0x01 PID 0x00). When one that supports a
-  // polled PID answers, polling starts.
-  void discover();
   void continueStep(uint32_t nowMs);
   void finishProbe(ProbeResult r);
-  void finishDiscovery(uint32_t nowMs);
-  // The polled ECU stopped answering: back to waiting, and listening.
-  void vehicleLost();
+  // Asks the bus for its ECUs (link_, Mode 0x01 PID 0x00). When one that
+  // supports a polled PID answers, polling starts.
+  void discover();
+  // What link_ found: an ECU to poll, none, or the polled one gone quiet
+  // (back to waiting, and listening).
+  void linkEvent(LinkEvent e);
   // Waiting, with traffic confirmed, and the bus has gone quiet: the car has
   // switched off or gone to sleep. Starts over: rate check, probes,
   // discovery from its first interval.
   void trafficStopped();
-  // Copies what polling knows into obdSummary_ for the reports and the frame.
-  void refreshObdSummary(uint32_t nowMs);
   VehicleActivity activity() const;
-  // The engine-speed channel's value; true when it's fresh.
-  bool rpmFresh(float& rpm) const;
-  void logSupport();
-  void logBitmap(uint32_t responseId, uint8_t base, uint32_t bitmap);
-  void logSchedule();
   [[noreturn]] void restart(RestartReason why);
+  // PROFILE <name>: binds the profile to the car found now, or clears the
+  // binding (obd2), saves it, and restarts so everything follows it.
+  void setProfile(const char* name);
   // Console C: the counters App owns.
   void clearStats();
 
@@ -108,31 +107,37 @@ class App {
   SupplyMonitor supply_;
   SupplyLevel loggedLevel_ = SupplyLevel::Unknown;
   ProbePolicy probe_;
+  RepeatLog probeLog_{config::kRepeatLogEvery};  // which probe results are logged
   CanSummary canSummary_ = {};
   // Finding the bus, the gateway probe's silence and ECU discovery
   // (core/BusSearch.h); this App does the CAN calls it asks for.
   BusSearch search_;
-  // Finding the ECU to poll: every reply to one request, then a choice
-  // (core/ObdDiscovery.h).
-  ObdDiscovery discovery_;
-  // The OBD channels, in Config.h's kObdPolls order, then helper PIDs.
-  ObdPoller<config::kObdChannelCount> poller_;
-  bool supportLogged_ = false;  // this session's supported channels have been logged
-  bool bitmapsLogged_ = false;  // the answering ECUs' PID 0x00 bitmaps: logged once a boot
-  bool laterBitmapsLogged_ = false;  // ... and the chosen ECU's later ones
-  bool askEveryone_ = false;    // the ECU answers only requests to 0x7DF: found this boot
   // The BLE Console (Gnimu protocol, docs/frame.md, Console).
   ConsoleReply<config::kBleReplyBytes> bleReply_;
   ConsoleEntry<config::kStatusMaxCount> bleEntry_;
   ConsoleGate bleGate_{config::kBleCommandGapMs};
   ObdSummary obdSummary_ = {};
+  // The vehicle profile binding, from flash at boot (platform/ProfileStore.h).
+  ProfileBinding binding_;
+  // VehicleLink's way out: frames to the controller, lines to the console.
+  class CanLinkPort : public LinkPort {
+   public:
+    explicit CanLinkPort(Console& console) : console_(console) {}
+    bool send(const CanFrame& f) override;
+    void log(const char* line) override;
+
+   private:
+    Console& console_;
+  };
+  CanLinkPort linkPort_{console_};
+  // Finding the ECU to poll, and polling it (VehicleLink.h).
+  VehicleLink link_{linkPort_, obdSummary_, binding_};
   VehicleActivity loggedActivity_ = VehicleActivity::Unknown;
-  // The request in progress, if any.
+  // The gateway probe in progress, if any (discovery's is link_'s).
   enum class CanStep : uint8_t {
     Idle,
     ProbeSending,  // probe frame queued; waiting to hear it went out
     ProbeWaiting,  // probe acknowledged; waiting for an ECU's reply
-    Discovering,  // discovery request sent; collecting every ECU's reply (discovery_)
   };
   CanStep step_ = CanStep::Idle;
   bool canOn_ = false;  // CAN is running: there's a 12V supply

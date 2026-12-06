@@ -38,6 +38,10 @@ static void testExamples() {
   assert(near(decodeField(F::OilTemp, 140), 100.0f));
   assert(near(decodeField(F::ChargeAirCoolerTemp, 0x01, 85), 45.0f));  // A: sensors present; B: the temperature
   assert(near(decodeField(F::FuelLevel, 0x80), 50.2f));
+  // The M2 at idle, from the probe (m2-refresh-1.log, 2026-12-05):
+  // 04 41 0C 0B 38 and 03 41 49 25.
+  assert(near(decodeField(F::EngineSpeed, 0x0B, 0x38), 718.0f));
+  assert(near(decodeField(F::AcceleratorPedal, 0x25), 14.51f));  // the sensor's rest, not 0
 }
 
 // Boost: manifold absolute pressure (0x0B) minus barometric pressure (0x33),

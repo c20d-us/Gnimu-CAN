@@ -140,6 +140,11 @@ class MemberJobs {
   MemberJobs& operator=(const MemberJobs&) = delete;
 
   const Table& table() const { return jobs_; }
+  // A period known only at run time (positive), set before the scheduler
+  // starts: the scheduler reads this table.
+  void setPeriod(size_t i, uint32_t periodUs) {
+    if (i < N && periodUs > 0) jobs_[i].periodUs = periodUs;
+  }
 
  private:
   struct Binding {

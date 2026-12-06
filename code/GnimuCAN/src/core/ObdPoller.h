@@ -12,7 +12,6 @@
 #include "IsoTp.h"
 #include "Obd2.h"
 #include "Obd2Pids.h"
-#include "ObdSchedule.h"
 
 namespace gnimu {
 
@@ -31,8 +30,7 @@ struct PollerConfig {
   uint8_t silentAfter;      // timeouts in a row before a channel counts as not answering
   uint32_t silentRetryMs;   // ... and is asked this often until it answers again
   uint8_t askEveryoneAfter; // timeouts in a row, with no reply yet, before switching to 0x7DF
-  uint32_t cycleMs;         // multi-PID polling: one request per cycle (beat())
-  uint8_t maxPerRequest;    // ... of up to this many PIDs; 1: one PID per request, always
+  uint8_t maxPerRequest;    // on the schedule, up to this many PIDs a request; 1: one PID per request, always
   uint8_t fallBackAfter;    // multi-PID failures in a row before one PID per request
 };
 
@@ -66,12 +64,10 @@ struct BundleStats {
   bool active;          // asking for several PIDs per request now
   bool fellBack;        // stopped for the session: one PID per request
   BundleFault fault;    // ... because of three of these in a row
-  uint8_t busiest;      // the most PIDs one cycle's request carries
   uint32_t requests;
   uint32_t pidsAsked;   // across all requests
   uint32_t replies;     // complete, split replies
   uint32_t failures;
-  uint32_t late;        // beats that came while the last request was still waiting
 };
 
 enum class ChannelState : uint8_t {
@@ -79,7 +75,7 @@ enum class ChannelState : uint8_t {
   Unknown,      // above PID 0x20, waiting for the support bitmap that covers it
   Unsupported,  // the ECU's support bitmaps don't list it
   Polling,
-  Silent,       // supported, but stopped answering: asked only every silentRetryMs
+  Silent,       // supported, but stopped answering: asked only every silentRetryMs, one PID per request
   Refused,      // the ECU answered "not supported": not asked again this session
 };
 
@@ -97,8 +93,6 @@ struct PollChannel {
   uint8_t data[4];  // the latest reply's A..D (zero past the PID's length)
   uint32_t replyMsTotal;  // request to reply, summed over the replies; in the
   uint32_t replyMsMax;    // ... caller's tick steps, so a resolution of its period
-  uint32_t every;         // multi-PID polling: in every this-many cycles' request ...
-  uint32_t offset;        // ... from this cycle
 
   bool asked() const { return state == ChannelState::Polling || state == ChannelState::Silent; }
 };
@@ -110,22 +104,18 @@ struct PollChannel {
 // exists: they settle the channels above 0x20, and the log shows them all.
 // Replies count only from the polled ECU.
 //
-// Once every channel's support is known and the ECU has answered, it asks
-// for several PIDs per request, on a fixed schedule: one request each cycle,
-// carrying each channel whose turn it is (ObdSchedule.h). The caller's clock
-// sets the cycle: it calls beat() once every cycleMs, and the request goes
-// at the next next(). A channel due when a request is already full goes in
-// the next. A beat that comes while the last request is still waiting for
-// its reply counts as late; the request goes as soon as the reply is in, and
-// the beat itself never moves. The reply may be
-// several CAN frames: the caller sends the flow control it asks for
-// (takeFlowControl). A reply that leaves a PID out counts as a timeout for
-// that channel only. A request that times out, a reply that doesn't parse
-// exactly, or "not supported" counts against multi-PID polling; after
-// fallBackAfter in a row, it asks for one PID per request for the rest of
-// the session (takeFellBack). Whatever the failures were, the ECU may be
-// going quiet (the car switching off, perhaps part-way through a reply), so
-// it first asks for one PID alone, the check channel (RPM): unanswered, it
+// Once every channel's support is known and the ECU has answered (ready()),
+// the caller puts it on the one schedule (core/PollTicks.h, startSchedule()),
+// which says which channels go in each request (sendChannels()): several
+// PIDs per request, up to maxPerRequest. The reply may be several CAN frames:
+// the caller sends the flow control it asks for (takeFlowControl). A reply
+// that leaves a PID out counts as a timeout for that channel only. A request
+// that times out, a reply that doesn't parse exactly, or "not supported"
+// counts against multi-PID polling; after fallBackAfter in a row, it asks
+// for one PID per request for the rest of the session (takeFellBack).
+// Whatever the failures were, the ECU may be going quiet (the car switching
+// off, perhaps part-way through a reply), so it first asks for one PID
+// alone, the check channel (RPM; confirming()): unanswered, it
 // carries on as it was, and the car is found gone once nothing has answered
 // for a while. Answered, the caller decides (checkAnswered, settleCheck):
 // with the engine running, the ECU doesn't take multi-PID requests, so it
@@ -133,8 +123,9 @@ struct PollChannel {
 // car is likely shutting down, so it carries on. Each session starts with
 // multi-PID requests again.
 //
-// One PID per request, it picks whichever channel is most overdue against
-// its target period. A negative response "not supported" drops the channel;
+// Before the schedule (reading the support bitmaps, and until the ECU has
+// answered), next() asks for one PID per request, whichever channel is most
+// overdue against its target period, at least minGapMs apart. A negative response "not supported" drops the channel;
 // "busy" or "pending" don't count as a timeout.
 //
 // Requests go to the ECU's physical address. Some gateways pass only
@@ -145,14 +136,20 @@ struct PollChannel {
 template <size_t N>
 class ObdPoller {
  public:
-  ObdPoller(const PollChannelConfig (&channels)[N], const PollerConfig& c) : c_(c) {
+  ObdPoller(const PollChannelConfig (&channels)[N], const PollerConfig& c) : c_(c) { setChannels(channels); }
+
+  // New channels, for the next start(): a vehicle profile's. Clears the
+  // second choices and the check channel, which follow the channels.
+  void setChannels(const PollChannelConfig (&channels)[N]) {
     for (size_t i = 0; i < N; i++) {
       ch_[i] = PollChannel();
       ch_[i].pid = channels[i].pid;
       ch_[i].targetPeriodMs = channels[i].periodMs;
       length_[i] = channels[i].length;
       own_[i] = channels[i];
+      alt_[i] = PollChannelConfig();
     }
+    checkChannel_ = N;
   }
 
   // A second-choice PID for channel `i`: asked for instead when the ECU's
@@ -170,8 +167,8 @@ class ObdPoller {
     requestId_ = requestId;
     askEveryone_ = askEveryone;
     bundling_ = c_.maxPerRequest > 1;
-    scheduled_ = startedBundling_ = fellBack_ = flowControl_ = confirming_ = false;
-    checkAnswered_ = beatPending_ = false;
+    scheduled_ = fellBack_ = flowControl_ = confirming_ = false;
+    checkAnswered_ = false;
     bundle_ = BundleStats();
     laterRead_ = 0;
     bundleFailuresInRow_ = 0;
@@ -192,39 +189,83 @@ class ObdPoller {
       c.valid = false;
       memset(c.data, 0, sizeof(c.data));
       c.replyMsTotal = c.replyMsMax = 0;
-      c.every = c.offset = 0;
-      due_[i] = false;
       lastAskedMs_[i] = nowMs - c.targetPeriodMs;  // every channel due at once
     }
     applyBitmap(0x00, supportBitmap);
   }
 
-  // One cycle's beat, from the caller's clock: once every cycleMs. With
-  // several PIDs per request, it marks the channels whose turn it is, and the
-  // next next() sends them. Before multi-PID polling can start (support still
-  // being read, or nothing answered yet), and after it falls back, it does
-  // nothing.
-  void beat() {
-    if (!bundling_ || !answered_ || !supportKnown()) return;
-    if (!scheduled_) startSchedule();
-    // The last beat's request hasn't gone, or its reply isn't in: late. Its
-    // channels stay due and go in the next request.
-    if (beatPending_ || (inFlight_ && bundleCount_ > 0)) bundle_.late++;
-    for (size_t i = 0; i < N; i++) {
-      if (!scheduledChannel(i) || due_[i] || cycle_ % ch_[i].every != ch_[i].offset) continue;
-      due_[i] = true;
-      dueCycle_[i] = cycle_;
-    }
-    cycle_++;
-    beatPending_ = true;
+  // Support known and the ECU has answered: ready for the schedule.
+  bool ready() const { return !scheduled_ && answered_ && supportKnown(); }
+  // On the schedule from now on (core/PollTicks.h): requests go only through
+  // sendChannels(), several PIDs each unless maxPerRequest is 1.
+  void startSchedule() {
+    scheduled_ = true;
+    bundle_.active = bundling_;
   }
+  bool scheduled() const { return scheduled_; }
+  // Several PIDs per request now (not fallen back, nor 1 in Config.h).
+  bool bundling() const { return bundling_; }
+  // On the schedule: supported, and not refused.
+  bool onSchedule(size_t i) const { return i < N && ch_[i].asked(); }
+  // One PID per request, a channel that has stopped answering is asked
+  // only every silentRetryMs, as each turn would cost a timeout: true until
+  // then. Several to a request, it keeps its turns: leaving it in costs a
+  // byte.
+  bool resting(size_t i, uint32_t nowMs) const {
+    return i < N && !bundling_ && ch_[i].state == ChannelState::Silent && nowMs - lastAskedMs_[i] < c_.silentRetryMs;
+  }
+
+  // On the schedule, the request for channels `index` (n of them): several
+  // PIDs in one request while bundling, else the first alone; while
+  // confirming, the check channel alone, whatever was asked. Channels no
+  // longer on the schedule are left out. False if there's nothing to send,
+  // or a request is in flight.
+  bool sendChannels(const uint8_t* index, size_t n, uint32_t nowMs, CanFrame& out) {
+    if (!scheduled_ || inFlight_ || checkAnswered_) return false;
+    if (confirming_) {
+      const size_t c = checkPick();
+      if (c >= N) {
+        fallBack(lastFault_);  // nothing left to ask alone: fall back at once
+        return false;
+      }
+      ch_[c].requests++;
+      return send(c, ch_[c].pid, nowMs, out);
+    }
+    uint8_t pids[obd2::kMaxPidsPerRequest];
+    bundleCount_ = 0;
+    const size_t most = bundling_ ? (c_.maxPerRequest < obd2::kMaxPidsPerRequest ? c_.maxPerRequest
+                                                                                  : obd2::kMaxPidsPerRequest)
+                                  : 1;
+    for (size_t j = 0; j < n && bundleCount_ < most; j++) {
+      if (!onSchedule(index[j])) continue;
+      bundleIndex_[bundleCount_] = index[j];
+      pids[bundleCount_++] = ch_[index[j]].pid;
+    }
+    if (bundleCount_ == 0) return false;
+    for (size_t j = 0; j < bundleCount_; j++) ch_[bundleIndex_[j]].requests++;
+    if (!bundling_) {
+      const size_t i = bundleIndex_[0];
+      lastAskedMs_[i] = nowMs;
+      return send(i, ch_[i].pid, nowMs, out);
+    }
+    bundle_.requests++;
+    bundle_.pidsAsked += bundleCount_;
+    rx_.reset();
+    flowControl_ = false;
+    out = obd2::mode01Request(pids, bundleCount_, sendId());
+    inFlight_ = true;
+    inFlightIndex_ = N;
+    sentMs_ = lastSentMs_ = nowMs;
+    return true;
+  }
+
+  // Asking one PID alone before falling back (the multi-PID failures).
+  bool confirming() const { return confirming_ && !checkAnswered_; }
 
   // True, filling `out`, when a request should go now.
   bool next(uint32_t nowMs, CanFrame& out) {
-    if (inFlight_ || nowMs - lastSentMs_ < c_.minGapMs) return false;
+    if (scheduled_ || inFlight_ || nowMs - lastSentMs_ < c_.minGapMs) return false;
     if (nextBitmap_ != 0) return send(N, nextBitmap_, nowMs, out);
-    if (checkAnswered_) return false;  // waiting for settleCheck()
-    if (bundling_ && answered_ && supportKnown()) return confirming_ ? confirmRequest(nowMs, out) : nextBundle(nowMs, out);
     size_t best = N;
     uint64_t bestScore = 0;
     for (size_t i = 0; i < N; i++) {
@@ -380,6 +421,8 @@ class ObdPoller {
   // Where requests go: the ECU's physical address, or 0x7DF.
   uint32_t sendId() const { return askEveryone_ ? obd2::kFunctionalRequestId : requestId_; }
   bool askingEveryone() const { return askEveryone_; }
+  // A request is in flight: nothing else goes to the ECU.
+  bool busy() const { return inFlight_; }
   // True once, after it has switched to asking everyone.
   bool takeSwitchedToEveryone() {
     const bool s = switchedToEveryone_;
@@ -396,16 +439,9 @@ class ObdPoller {
     out = obd2::flowControl(requestId_);
     return true;
   }
-  // True once, when multi-PID polling has started this session: the schedule
-  // is built (each channel's every and offset).
-  bool takeStartedBundling() {
-    const bool s = startedBundling_;
-    startedBundling_ = false;
-    return s;
-  }
   // The channel asked for alone before falling back (RPM): its value says
-  // whether the engine is running. Set before start(); without one, the
-  // first on the schedule.
+  // whether the engine is running. Set after setChannels(); without one,
+  // the first on the schedule.
   void setCheckChannel(size_t i) { checkChannel_ = i; }
 
   // The one PID asked for alone was answered (even "busy"): the caller says
@@ -435,6 +471,15 @@ class ObdPoller {
   const BundleStats& bundleStats() const { return bundle_; }
 
  private:
+  // The channel asked alone before falling back: the check channel (RPM) if
+  // on the schedule, else the first that is; N if none is.
+  size_t checkPick() const {
+    if (checkChannel_ < N && onSchedule(checkChannel_)) return checkChannel_;
+    for (size_t i = 0; i < N; i++)
+      if (onSchedule(i)) return i;
+    return N;
+  }
+
   bool send(size_t index, uint8_t pid, uint32_t nowMs, CanFrame& out) {
     out = obd2::mode01Request(pid, sendId());
     rx_.reset();
@@ -562,79 +607,6 @@ class ObdPoller {
   // timed out: the caller settles what that means.
   void confirmed() { checkAnswered_ = true; }
 
-  // One PID alone, the check channel (else the first on the schedule), to
-  // see whether the ECU still answers anything.
-  bool confirmRequest(uint32_t nowMs, CanFrame& out) {
-    size_t pick = checkChannel_ < N && scheduledChannel(checkChannel_) ? checkChannel_ : N;
-    for (size_t i = 0; i < N && pick == N; i++)
-      if (scheduledChannel(i)) pick = i;
-    if (pick == N) {
-      fallBack(lastFault_);  // nothing on the schedule to ask for
-      return false;
-    }
-    ch_[pick].requests++;
-    return send(pick, ch_[pick].pid, nowMs, out);
-  }
-
-  // The multi-PID request for the last beat: the channels whose turn it is,
-  // after any left over from a full request before.
-  bool nextBundle(uint32_t nowMs, CanFrame& out) {
-    if (!beatPending_) return false;
-    beatPending_ = false;
-    // Up to maxPerRequest of the due channels: the longest waiting first,
-    // then in table order.
-    uint8_t pids[obd2::kMaxPidsPerRequest];
-    bundleCount_ = 0;
-    const size_t most = c_.maxPerRequest < obd2::kMaxPidsPerRequest ? c_.maxPerRequest : obd2::kMaxPidsPerRequest;
-    while (bundleCount_ < most) {
-      size_t pick = N;
-      for (size_t i = 0; i < N; i++) {
-        if (!due_[i] || !scheduledChannel(i)) continue;
-        if (pick == N || cycle_ - dueCycle_[i] > cycle_ - dueCycle_[pick]) pick = i;
-      }
-      if (pick == N) break;
-      due_[pick] = false;
-      ch_[pick].requests++;
-      bundleIndex_[bundleCount_] = pick;
-      pids[bundleCount_++] = ch_[pick].pid;
-    }
-    if (bundleCount_ == 0) return false;
-    bundle_.requests++;
-    bundle_.pidsAsked += bundleCount_;
-    rx_.reset();
-    flowControl_ = false;
-    out = obd2::mode01Request(pids, bundleCount_, sendId());
-    inFlight_ = true;
-    inFlightIndex_ = N;
-    sentMs_ = lastSentMs_ = nowMs;
-    return true;
-  }
-
-  // Channels on the schedule: supported, and not refused. One that has
-  // stopped answering keeps its turns; leaving it in costs a byte.
-  bool scheduledChannel(size_t i) const {
-    return ch_[i].every > 0 && (ch_[i].state == ChannelState::Polling || ch_[i].state == ChannelState::Silent);
-  }
-
-  void startSchedule() {
-    uint32_t every[N];
-    uint32_t offset[N];
-    bool active[N];
-    for (size_t i = 0; i < N; i++) {
-      active[i] = ch_[i].asked();
-      every[i] = ch_[i].targetPeriodMs / c_.cycleMs;
-      if (every[i] == 0) every[i] = 1;
-    }
-    bundle_.busiest = static_cast<uint8_t>(buildSchedule(every, active, N, offset));
-    for (size_t i = 0; i < N; i++) {
-      ch_[i].every = active[i] ? every[i] : 0;
-      ch_[i].offset = active[i] ? offset[i] : 0;
-      due_[i] = false;
-    }
-    scheduled_ = startedBundling_ = bundle_.active = true;
-    cycle_ = 0;
-  }
-
   void record(PollChannel& c, const uint8_t* data, uint8_t len, uint32_t replyMs, uint32_t nowMs) {
     c.replies++;
     c.replyMsTotal += replyMs;
@@ -647,11 +619,11 @@ class ObdPoller {
     memcpy(c.data, data, len < sizeof(c.data) ? len : sizeof(c.data));
   }
 
-  bool negative(uint8_t nrc, uint32_t nowMs) {
+  void negative(uint8_t nrc, uint32_t nowMs) {
     lastAnyReplyMs_ = nowMs;
     if (nrc == obd2::kResponsePending) {
       sentMs_ = nowMs;  // still working on it: wait again
-      return true;
+      return;
     }
     if (bundleCount_ > 0) {
       // To a multi-PID request: "not supported" is about the request, not
@@ -663,17 +635,16 @@ class ObdPoller {
         inFlight_ = false;
         bundleCount_ = 0;
       }
-      return true;
+      return;
     }
     inFlight_ = false;
     if (inFlightIndex_ == N) {
       endBitmaps();
-      return true;
+      return;
     }
     if (obd2::isNotSupported(nrc)) ch_[inFlightIndex_].state = ChannelState::Refused;
     // Anything else (busy, conditions not right): asked again next period,
     // not counted as a timeout.
-    return true;
   }
 
   using Rx = IsoTpReceiver<1 + obd2::kMaxPidsPerRequest * (1 + obd2::kLongestPid)>;
@@ -692,8 +663,7 @@ class ObdPoller {
   uint32_t lastAskedMs_[N] = {};
   // Multi-PID polling.
   bool bundling_ = false;     // allowed this session, until it falls back
-  bool scheduled_ = false;    // the schedule is built
-  bool startedBundling_ = false;
+  bool scheduled_ = false;    // on the schedule
   bool fellBack_ = false;
   bool flowControl_ = false;  // a first frame came: flow control to send
   uint8_t bundleFailuresInRow_ = 0;
@@ -702,10 +672,6 @@ class ObdPoller {
   bool checkAnswered_ = false;  // ... answered: waiting for settleCheck()
   size_t checkChannel_ = N;
   BundleStats bundle_ = {};
-  uint32_t cycle_ = 0;
-  bool beatPending_ = false;  // a beat whose request hasn't gone yet
-  bool due_[N] = {};
-  uint32_t dueCycle_[N] = {};
   size_t bundleIndex_[obd2::kMaxPidsPerRequest] = {};
   size_t bundleCount_ = 0;    // channels in the multi-PID request in flight; 0: none
   Rx rx_;

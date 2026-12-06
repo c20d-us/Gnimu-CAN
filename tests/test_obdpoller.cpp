@@ -17,7 +17,7 @@
 using namespace gnimu;
 
 static const PollChannelConfig kTwo[] = {{0x0C, 40, 2}, {0x11, 40, 1}};
-static const PollerConfig kPoller = {50, 0, 3, 5000, 3, 20, 1, 3};  // one PID per request
+static const PollerConfig kPoller = {50, 0, 3, 5000, 3, 1, 3};  // one PID per request
 // PID 00 bitmap with 0x0C and 0x11 set (and 0x05, 0x0D, 0x0F), and no
 // bitmap after it.
 static const uint32_t kBoth = 0x081A8000;
@@ -313,7 +313,7 @@ static void testSilentChannelBacksOff() {
 // The request cap holds whatever the periods ask for.
 static void testRequestCap() {
   const PollChannelConfig channels[] = {{0x0C, 10, 2}, {0x11, 10, 1}};
-  const PollerConfig capped = {50, 20, 3, 5000, 3, 20, 1, 3};  // at most 50 a second
+  const PollerConfig capped = {50, 20, 3, 5000, 3, 1, 3};  // at most 50 a second
   ObdPoller<2> p(channels, capped);
   p.start(0x7E0, kBoth, 0);
   uint32_t sent = 0;

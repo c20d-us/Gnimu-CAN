@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "CanFrame.h"
+#include "ReadRequest.h"
 
 namespace gnimu {
 namespace obd2 {
@@ -19,14 +20,13 @@ constexpr uint32_t kFirstResponseId = 0x7E8;      // ECU n answers on 0x7E8 + n
 constexpr uint32_t kLastResponseId = 0x7EF;
 constexpr uint8_t kModeCurrentData = 0x01;
 constexpr uint8_t kPositiveResponse = 0x40;  // added to the mode in a reply
-constexpr uint8_t kPadByte = 0x55;           // ISO 15765-4's recommended padding
+constexpr uint8_t kPadByte = kRequestPadByte;  // ISO 15765-4's recommended padding
 
 // A Mode 0x01 request for `pid` to `requestId` (the functional 0x7DF, or an
 // ECU's physical ID once one is known): an ISO-TP single frame of length 2,
 // padded to 8 bytes.
 inline CanFrame mode01Request(uint8_t pid, uint32_t requestId = kFunctionalRequestId) {
-  CanFrame f = {requestId, false, 8, {0x02, kModeCurrentData, pid, kPadByte, kPadByte, kPadByte, kPadByte, kPadByte}};
-  return f;
+  return readOnlyRequest<kModeCurrentData>(requestId, &pid, 1);
 }
 
 // The most PIDs one Mode 0x01 request may ask for (SAE J1979, over CAN only).
@@ -37,10 +37,7 @@ constexpr size_t kMaxPidsPerRequest = 6;
 // its data, in any order (splitMode01Reply).
 inline CanFrame mode01Request(const uint8_t* pids, size_t count, uint32_t requestId) {
   if (count > kMaxPidsPerRequest) count = kMaxPidsPerRequest;
-  CanFrame f = {requestId, false, 8, {static_cast<uint8_t>(1 + count), kModeCurrentData, kPadByte, kPadByte, kPadByte,
-                                      kPadByte, kPadByte, kPadByte}};
-  for (size_t i = 0; i < count; i++) f.data[2 + i] = pids[i];
-  return f;
+  return readOnlyRequest<kModeCurrentData>(requestId, pids, count);
 }
 
 // The ISO-TP flow control a receiver sends to `id` after a first frame:

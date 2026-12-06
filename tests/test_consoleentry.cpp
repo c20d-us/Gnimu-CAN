@@ -13,9 +13,8 @@
 using namespace gnimu;
 
 using Entry = ConsoleEntry<3600>;
-static_assert(Entry::kCapacity == 6, "\"E \" and 3600's four digits");
-static_assert(ConsoleEntry<300>::kCapacity == 5, "capacity follows the cap");
-static_assert(ConsoleEntry<99999>::kCapacity == 7, "capacity follows the cap");
+static_assert(Entry::kCapacity == 23, "\"PROFILE \" and a 15-character name");
+static_assert(ConsoleEntry<99999>::kCapacity == 23, "the longest: PROFILE and a name");
 
 // Feeds every byte; returns the last non-None result (None if there was none).
 static EntryResult feedAll(Entry& e, const char* s) {
@@ -78,8 +77,8 @@ static void testUnrecognisedIsRejectedWhole() {
 
 static void testLongEntryEchoesWhatFit() {
   Entry e;
-  assert(feedAll(e, "Lovelier\n").kind == EntryKind::Unrecognised);
-  assert(strcmp(e.text(), "LOVELI") == 0 && e.truncated());
+  assert(feedAll(e, "Lovelier than anything she wrote\n").kind == EntryKind::Unrecognised);
+  assert(strcmp(e.text(), "LOVELIER THAN ANYTHING ") == 0 && e.truncated());
 }
 
 static void testNonPrintableShownAsQuestionMark() {
@@ -119,6 +118,26 @@ static void testEventsWithCount() {
   assert(feedAll(e, "E 3601\n").kind == EntryKind::TooLarge);
 }
 
+// PROFILE alone shows the binding; with a name (any case, lower-cased
+// back), binds; anything else after it is unrecognised.
+static void testProfile() {
+  Entry e;
+  EntryResult r = feedAll(e, "PROFILE\n");
+  assert(r.kind == EntryKind::Command && r.cmd == CommandKind::ProfileShow);
+  r = feedAll(e, "profile BMW-F87\r\n");
+  assert(r.kind == EntryKind::Command && r.cmd == CommandKind::ProfileSet && strcmp(r.word, "bmw-f87") == 0);
+  r = feedAll(e, "Profile obd2\n");
+  assert(r.cmd == CommandKind::ProfileSet && strcmp(r.word, "obd2") == 0);
+  r = feedAll(e, "PROFILE abcdefghijklmno\n");  // 15: the longest
+  assert(r.cmd == CommandKind::ProfileSet && strcmp(r.word, "abcdefghijklmno") == 0);
+  for (const char* bad : {"PROFILE \n", "PROFILE  x\n", "PROFILEX\n", "PROFILE b_mw\n",
+                          "PROFILE abcdefghijklmnop\n", "PROFILE abcdefghijklmnopqrstuvwxyz\n", "PROFILES\n"})
+    assert(feedAll(e, bad).kind == EntryKind::Unrecognised);
+  // The counts and E <n> still work after it.
+  r = feedAll(e, "12\n");
+  assert(r.kind == EntryKind::Count && r.count == 12);
+}
+
 // Only commands that report may come from an unbonded BLE client.
 static void testReportOnly() {
   assert(reportOnly(CommandKind::Report) && reportOnly(CommandKind::Version));
@@ -126,12 +145,15 @@ static void testReportOnly() {
   assert(!reportOnly(CommandKind::Clear) && !reportOnly(CommandKind::Restart));
   assert(!reportOnly(CommandKind::ToggleStatus));
   assert(!reportOnly(CommandKind::None));
+  // PROFILE shows; PROFILE <name> saves and restarts.
+  assert(reportOnly(CommandKind::ProfileShow) && !reportOnly(CommandKind::ProfileSet));
 }
 
 int main() {
   testCommands();
   testEventsWithCount();
   testReportOnly();
+  testProfile();
   testCounts();
   testTooLarge();
   testUnrecognisedIsRejectedWhole();

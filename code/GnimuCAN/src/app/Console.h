@@ -22,6 +22,7 @@ struct ConsoleCommand {
   uint32_t count = 0;    // valid only when hasCount
   bool hasArg = false;   // the command's own number: "E 20"
   uint32_t arg = 0;
+  char word[16] = {};    // ProfileSet: the profile's name
 };
 
 // Serial commands in, diagnostics report out. Nothing prints unless asked.

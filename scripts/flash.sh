@@ -6,9 +6,11 @@
 # Usage: scripts/flash.sh [--build] [--monitor] [--port <port>]
 #
 # Uploads the firmware scripts/build.sh last built, from build/gnimucan. It
-# doesn't build unless asked with --build, which runs build.sh first and stops,
-# flashing nothing, if the build fails. Either way, what's flashed is exactly
-# what was built, stamp and all. --monitor opens the console afterwards.
+# doesn't build unless asked with --build, which runs build.sh first and
+# stops, flashing nothing, if the build fails. Either way, what's flashed is
+# exactly what was built, stamp and all. Every vehicle profile is in it; the
+# binding saved on the device (PROFILE) survives a flash. --monitor opens the
+# console afterwards.
 #
 # Without --port, uses the one connected Espressif USB device (USB vendor ID
 # 0x303A, which the XIAO ESP32C6's built-in USB reports). With a USB-C host,
@@ -18,7 +20,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fqbn="esp32:esp32:XIAO_ESP32C6"
-dir="build/gnimucan"
 baud=115200
 
 usage() {
@@ -39,14 +40,15 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+dir="build/gnimucan"
+
 if [[ $build -eq 1 ]]; then
   scripts/build.sh || { echo "build failed; nothing flashed" >&2; exit 1; }
 fi
 if [[ ! -f "$dir/GnimuCAN.ino.bin" ]]; then
-  echo "$dir/GnimuCAN.ino.bin not found; run scripts/build.sh first" >&2
+  echo "No complete build in $dir; run scripts/build.sh first" >&2
   exit 1
 fi
-
 if [[ -z "$port" ]]; then
   port="$(python3 -I -c '
 import json, sys

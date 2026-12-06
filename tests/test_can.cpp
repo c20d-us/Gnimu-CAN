@@ -9,6 +9,7 @@
 
 #include "../code/GnimuCAN/src/core/Obd2.h"
 #include "../code/GnimuCAN/src/core/ProbePolicy.h"
+#include "../code/GnimuCAN/src/core/RepeatLog.h"
 
 using namespace gnimu;
 
@@ -88,6 +89,21 @@ static void testProbesKeepComingEveryInterval() {
   assert(p.due(true, now + 1));  // lost again: no wait for the first
 }
 
+// A result every 5 s, the same each time: logged the first time, then
+// every 12th in a row; a change at once; after a reset, at once again.
+static void testRepeatLog() {
+  RepeatLog log(12);
+  uint32_t logged = 0;
+  for (uint32_t i = 0; i < 300; i++) logged += log.see(2) ? 1 : 0;  // 300 probes, 25 minutes
+  assert(logged == 1 + 300 / 12 && log.inRow() == 300);
+  assert(log.see(3) && log.inRow() == 1);  // a change
+  assert(!log.see(3));
+  log.reset();
+  assert(log.see(3));  // something happened in between
+  RepeatLog every(0);  // 0 taken as 1: every line
+  assert(every.see(1) && every.see(1));
+}
+
 int main() {
   testRequestIsPaddedSingleFrame();
   testParsesRpmReply();
@@ -95,6 +111,7 @@ int main() {
   testRejectsOtherFrames();
   testProbeNeedsASilentBus();
   testProbesKeepComingEveryInterval();
+  testRepeatLog();
   printf("test_can: ok\n");
   return 0;
 }

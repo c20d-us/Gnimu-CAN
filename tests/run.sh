@@ -7,13 +7,13 @@
 # then checks the Mode 0x01 decoders' PIDs against the frame spec.
 # Each test runs twice: a plain build (closest to the firmware's codegen) and
 # one under AddressSanitizer + UndefinedBehaviorSanitizer, where the first
-# finding fails the run. gnu++11 matches the oldest standard the Gnimu family
-# builds with, so code shared with Gnimu stays portable.
+# finding fails the run. gnu++20 is the oldest standard the code may assume
+# (designated initializers); the firmware itself builds with gnu++2b.
 set -euo pipefail
 cd "$(dirname "$0")"
 out="${TMPDIR:-/tmp}/gnimucan-tests"
 mkdir -p "$out"
-flags=(-std=gnu++11 -Wall -Wextra -Werror -O1)
+flags=(-std=gnu++20 -Wall -Wextra -Werror -O1)
 sanitize=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 for t in test_*.cpp; do
   name="${t%.cpp}"
@@ -22,5 +22,18 @@ for t in test_*.cpp; do
   g++ "${flags[@]}" "${sanitize[@]}" "$t" -o "$out/$name-san"
   "$out/$name-san" > /dev/null
 done
+# The protocol headers are shared with the Gnimu family, whose oldest
+# toolchain is C++11: they must still compile there.
+for h in ../code/GnimuCAN/src/protocol/*.h; do
+  echo "#include \"$h\"" | g++ -std=gnu++11 -Wall -Wextra -Werror -fsyntax-only -x c++ -
+done
+# Reads only: a request for any service but 0x01, 0x09, 0x21 or 0x22 (here
+# 0x2E, write by identifier) must not compile.
+if echo '#include "../code/GnimuCAN/src/core/ReadRequest.h"
+int main() { gnimu::readOnlyRequest<0x2E>(0x7E0, nullptr, 0); }' |
+  g++ -std=gnu++20 -fsyntax-only -x c++ - 2>/dev/null; then
+  echo "readOnlyRequest<0x2E> compiled: a write could be sent" >&2
+  exit 1
+fi
 python3 check_obd_spec.py
 echo "all suites passed (plain and sanitized)"

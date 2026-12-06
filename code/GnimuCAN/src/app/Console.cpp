@@ -32,6 +32,7 @@ ConsoleCommand Console::poll() {
         result.kind = r.cmd;
         result.hasArg = r.hasArg;
         result.arg = r.arg;
+        memcpy(result.word, r.word, sizeof(result.word));
         break;
       case EntryKind::Count:
         result.hasCount = true;

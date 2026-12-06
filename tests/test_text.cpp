@@ -42,30 +42,40 @@ static DeviceStatus worstCase() {
   d.obd.responseId = 0x7EF;
   d.obd.requestId = 0x7E7;
   d.obd.answeredEcus = 0xFF;
+  // The longest VIN, profile name and reason, with a binding shown.
+  d.obd.profile = "abcdefghijklmno";
+  d.obd.profileReason = SessionReason::NoVin;
+  snprintf(d.obd.vin, sizeof(d.obd.vin), "WBS2U7C00TEST0001");
+  snprintf(d.obd.bound, sizeof(d.obd.bound), "abcdefghijklmno");
   d.obd.channelCount = kMaxObdChannels;
   for (size_t i = 0; i < kMaxObdChannels; i++) {
     ObdChannelView& c = d.obd.channels[i];
     c = {"Intake air", "\xC2\xB0" "C", 0xFF, ChannelState::Silent, UINT32_MAX, UINT32_MAX, UINT32_MAX,
-         UINT32_MAX, UINT32_MAX, UINT32_MAX, true, UINT32_MAX, -16383.75f};
+         UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, true, UINT32_MAX, -16383.75f};
   }
+  d.obd.ticking = true;
+  d.obd.tickMs = UINT32_MAX;
+  d.obd.ticks = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
   d.obd.activity = VehicleActivity::EngineRunning;
   return d;
 }
 
 static void testReportFits() {
-  Job jobs[5];
-  JobStats stats[5];
-  const char* names[] = {"emit", "power", "ble", "led", "console"};
-  for (size_t i = 0; i < 5; i++) {
+  Job jobs[7];
+  JobStats stats[7];
+  const char* names[] = {"can", "poll", "emit", "power", "ble", "led", "console"};
+  for (size_t i = 0; i < 7; i++) {
     jobs[i] = {names[i], 1000, 1000, nullptr, nullptr};
     stats[i].runs = stats[i].overruns = stats[i].skipped = stats[i].maxUs = stats[i].maxLateUs = UINT32_MAX;
     stats[i].totalUs = UINT64_MAX / 2;
   }
-  const JobTable t = {jobs, stats, 5, UINT32_MAX};
+  const JobTable t = {jobs, stats, 7, UINT32_MAX};
   static char buf[kReportMaxBytes];
   const size_t n = formatReport(buf, sizeof(buf), t, worstCase());
   assert(n + 1 < sizeof(buf));  // room to spare: nothing was cut off
   assert(strstr(buf, "Console: dropped") != nullptr);
+  assert(strstr(buf, "OBD: VIN WBS2U7C00TEST0001, profile abcdefghijklmno\n"
+                     "     (no VIN from the car, bound to abcdefghijklmno)\n") != nullptr);
 }
 
 // The widest a device's counters get in practice (a week of uptime and more):
@@ -83,14 +93,25 @@ static DeviceStatus widestInPractice() {
   for (size_t i = 0; i < kMaxObdChannels; i++) {
     ObdChannelView& c = d.obd.channels[i];
     c = {"Intake air", "km/h", 0xFF, i % 2 ? ChannelState::Silent : ChannelState::Polling, 99999, 99999999,
-         99999999, 99999999, 9999, 9999, true, 99999999, -16383.75f};
+         99999999, 99999999, 99999999, 9999, 9999, true, 99999999, -16383.75f};
   }
   d.ble.stats.sent = 999999999;
   d.ble.stats.failed = d.ble.stats.refused = 99999999;
   d.ble.stats.maxSendUs = 99999;
   d.ble.stats.mtu = 517;
   d.obd.bundling = true;
-  d.obd.bundles = {true, false, BundleFault::None, 6, 999999999, 999999999, 999999999, 99999999, 99999999};
+  d.obd.bundles = {true, false, BundleFault::None, 999999999, 999999999, 999999999, 99999999};
+  d.obd.tickMs = 1000;
+  d.obd.ticks = {999999999, 99999999, 999999999, 99};
+  // A vehicle profile with the most DIDs the reports hold.
+  d.obd.didCount = kMaxDidChannels;
+  d.obd.didActive = true;
+  d.obd.didsPerRequest = 3;
+  d.obd.didStats = {true, 999999999, 999999999, 99999999, 99999999, 99999999};
+  for (size_t i = 0; i < kMaxDidChannels; i++) {
+    d.obd.dids[i] = {"Intake air", "km/h", 0xFFFF, i % 2 ? ChannelState::Silent : ChannelState::Polling, 99999,
+                     99999999, 99999999, 99999999, 99999999, 9999, 9999, true, 99999999, -16383.75f};
+  }
   return d;
 }
 
@@ -141,7 +162,14 @@ static void testReportLinesFitAPhone() {
   formatReport(buf, sizeof(buf), t, widestInPractice());
   assert(strstr(buf, "requests 99999999\n     replies 99999999") != nullptr);
   assert(strstr(buf, "NOT ANSWERING, every 99999 ms") != nullptr);
-  assert(strstr(buf, "OBD: multi-PID 999999999 requests, 1.0 PIDs each, busiest 6\n") != nullptr);
+  assert(strstr(buf, "OBD: multi-PID 999999999 requests, 1.0 PIDs each\n") != nullptr);
+  assert(strstr(buf, "Polling: a tick every 1000 ms, busiest 99 requests\n"
+                     "     ticks 999999999, late 99999999, dropped requests 999999999\n") != nullptr);
+  assert(strstr(buf, "UDS: 0x22 one DID per request (several failed), requests 999999999\n") != nullptr);
+  assert(strstr(buf, "\n     skipped turns 99999999\n") != nullptr);
+  assert(strstr(buf, "UDS: FFFF Intake air: -16383.8 km/h, every 99999 ms, requests 99999999\n") != nullptr);
+  // The whole report fits its buffer: the last line is there.
+  assert(strstr(buf, "Console: dropped") != nullptr);
 }
 
 // The boot log's command help: every command, the number explained, the
@@ -151,7 +179,8 @@ static void testConsoleHelp() {
   const size_t n = formatConsoleHelp(buf, sizeof(buf), 3600);
   assert(n > 0 && n + 1 < sizeof(buf) && buf[n - 1] == '\n');
   for (const char* want : {"D report", "E event log", "E n", "V version", "P protocol", "A number 0-3600",
-                           "0 stops", "USB only: C clear", "L status on/off (up to 3600 lines)", "R restart"})
+                           "0 stops", "USB only: C clear", "L status on/off (up to 3600 lines)", "R restart",
+                           "PROFILE: the vehicle profile", "PROFILE <name> bind"})
     assert(strstr(buf, want) != nullptr);
   assert(strstr(buf, "N =") == nullptr);  // not an N command
   assert(strstr(buf, "W ") == nullptr);   // stay awake went with sleep

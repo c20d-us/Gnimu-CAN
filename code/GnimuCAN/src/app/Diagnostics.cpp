@@ -6,6 +6,8 @@
 
 #include <stdio.h>
 
+#include <initializer_list>
+
 #include "../core/BleJson.h"
 #include "../platform/Board.h"
 #include "../platform/CanPort.h"
@@ -32,13 +34,22 @@ uint64_t firstStatusGridUs(uint64_t nowUs) {
   return nextStatusGridUs(nowUs + config::kStatusPeriodUs - 1);
 }
 
-// The fields Gnimu-CAN fills, for the schema's fill masks: the vehicle
-// fields of the channels polled (Config.h's kObdPolls), and the supply.
-uint32_t vehicleFillMask() {
+// The Mode 0x01 fields `p` polls, and its scheduled DIDs.
+uint32_t profileFillMask(const vehicle::Profile& p) {
   uint32_t m = 0;
-  for (size_t i = 0; i < config::kObdPollCount; i++)
-    if (config::kObdPolls[i].every > 0) m |= 1u << frame::info(config::kObdPolls[i].field).bit;
+  config::ObdPoll polls[vehicle::kMaxObdPolls] = {};
+  const size_t n = vehicle::obdPolls(p, polls);
+  for (size_t i = 0; i < n; i++)
+    if (polls[i].every > 0) m |= 1u << frame::info(polls[i].field).bit;
+  for (const uds::DidDecoder& d : p.dids)
+    if (d.every > 0) m |= 1u << frame::info(d.field).bit;
   return m;
+}
+
+// The fields Gnimu-CAN fills, for the schema's fill masks: what the bound
+// profile fills on its car, and what obd2 fills on any other.
+uint32_t vehicleFillMask(const vehicle::Profile& bound) {
+  return profileFillMask(bound) | profileFillMask(vehicle::kObd2);
 }
 uint32_t powerFillMask() { return 1u << frame::info(frame::Field::SupplyVoltage).bit; }
 
@@ -87,7 +98,11 @@ void Diagnostics::handle(const ConsoleCommand& cmd) {
     case CommandKind::Events:
       console_.printEvents(cmd.hasArg ? cmd.arg : 0);
       break;
+    case CommandKind::ProfileShow:
+      printProfile();
+      break;
     case CommandKind::Restart:
+    case CommandKind::ProfileSet:
       break;  // App acts on it
     case CommandKind::ToggleStatus:
       armStatus(statusRemaining_ != 0 ? 0 : config::kStatusMaxCount);
@@ -134,7 +149,10 @@ size_t Diagnostics::formatBleReply(const ConsoleCommand& cmd, char* buf, size_t 
       return formatProtocol(buf, cap);
     case CommandKind::Events:
       return console_.formatEvents(buf, cap, cmd.hasArg ? cmd.arg : 0);
+    case CommandKind::ProfileShow:
+      return formatProfile(buf, cap);
     case CommandKind::None:
+    case CommandKind::ProfileSet:
     case CommandKind::Clear:
     case CommandKind::ToggleStatus:
     case CommandKind::Restart:
@@ -195,12 +213,35 @@ size_t Diagnostics::formatVersion(char* buf, size_t cap) const {
   formatBuildLine(line, sizeof(line), buildInfo());
   o.put("%s\n", line);
   o.put("Device ID: %s\n", deviceId_);
-  o.put("Config: hardware %s, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at %lu kbit/s\n",
-        board::kHardwareName, static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
+  o.put("Config: hardware %s, CAN auto 500/250 kbit/s, gateway probe at %lu kbit/s\n", board::kHardwareName,
+        static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
+  const vehicle::Profile& bound = boundProfile();
+  if (&bound != &vehicle::kObd2) {
+    o.put("Config: profile %s, bound to VIN %s; obd2 in any other car\n", bound.name, binding_.vin);
+  } else {
+    o.put("Config: profile obd2, none bound\n");
+  }
   o.put("Config: BLE \"%s %s\", Gnimu protocol frame v%u, %u bytes\n", config::kBleNamePrefix, deviceId_,
         static_cast<unsigned>(frame::kSpecVersion), static_cast<unsigned>(frame::kFrameBytes));
-  o.put("Config: one frame and one multi-PID request every %lu ms (%lu Hz)\n",
-        static_cast<unsigned long>(config::kCycleMs), static_cast<unsigned long>(config::kFrameRateHz));
+  o.put("Config: a frame every %lu ms (%lu Hz); a poll tick every %lu ms,\n     at most %lu requests, busiest %lu\n",
+        static_cast<unsigned long>(bound.frameMs), static_cast<unsigned long>(vehicle::frameHz(bound)),
+        static_cast<unsigned long>(bound.tickMs), static_cast<unsigned long>(config::maxRequestsPerTick(bound.tickMs)),
+        static_cast<unsigned long>(config::busiestTick(bound, bound.tickMs)));
+  // The bound profile's DIDs by period, fastest first: "Config: bmw-f87's
+  // 0x22 DIDs every 40 ms: 4807, 480B, ...".
+  uint32_t shown = 0;
+  for (;;) {
+    uint32_t every = 0;
+    for (const uds::DidDecoder& d : bound.dids)
+      if (d.every > shown && (every == 0 || d.every < every)) every = d.every;
+    if (every == 0) break;
+    o.put("Config: %s's 0x22 DIDs every %lu ms:", bound.name, static_cast<unsigned long>(every * bound.tickMs));
+    size_t n = 0;
+    for (const uds::DidDecoder& d : bound.dids)
+      if (d.every == every) o.put("%s%04X", n++ ? ", " : " ", static_cast<unsigned>(d.did));
+    o.put("\n");
+    shown = every;
+  }
   const unsigned cal = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
   const CentiVolts run = centiVolts(config::kEngineRunningV);
   o.put("Config: supply calibration %u.%03u, engine running %lu.%02luV\n", cal / 1000, cal % 1000, run.whole,
@@ -222,7 +263,7 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
     unsigned scale;
   };
   // Device time, then each polled channel and the supply, in packet order.
-  Channel channels[config::kObdPollCount + 2] = {};
+  Channel channels[obd2::kPidDecoderCount + config::kDidSlots + 2] = {};
   size_t n = 0;
   auto add = [&](const char* name, const char* unit, frame::Field f) {
     Channel& c = channels[n++];
@@ -235,10 +276,27 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
   channels[n].type = "int32";
   channels[n].offset = static_cast<unsigned>(frame::kDeviceTimeMsOffset);
   channels[n++].scale = 1;
-  for (size_t i = 0; i < config::kObdPollCount; i++) {
-    if (config::kObdPolls[i].every == 0) continue;
-    const obd2::PidDecoder* d = obd2::decoderFor(config::kObdPolls[i].field);
-    add(d->name, d->field == frame::Field::EngineSpeed ? nullptr : d->unit, d->field);
+  // The fields the bound profile fills on its car, and obd2 on any other.
+  const vehicle::Profile& bound = boundProfile();
+  uint32_t added = 0;
+  for (const vehicle::Profile* p : {&bound, &vehicle::kObd2}) {
+    config::ObdPoll polls[vehicle::kMaxObdPolls] = {};
+    const size_t count = vehicle::obdPolls(*p, polls);
+    for (size_t i = 0; i < count; i++) {
+      const uint32_t bit = 1u << frame::info(polls[i].field).bit;
+      if (polls[i].every == 0 || (added & bit)) continue;
+      added |= bit;
+      const obd2::PidDecoder* d = obd2::decoderFor(polls[i].field);
+      add(d->name, d->field == frame::Field::EngineSpeed ? nullptr : d->unit, d->field);
+    }
+  }
+  const uint32_t vehicleFields = profileFillMask(bound);
+  for (const uds::DidDecoder& d : bound.dids) {
+    const uint32_t bit = 1u << frame::info(d.field).bit;
+    if ((vehicleFields & bit) && !(added & bit)) {
+      added |= bit;
+      add(d.name, d.unit[0] ? d.unit : nullptr, d.field);
+    }
   }
   add("Supply voltage", "V", frame::Field::SupplyVoltage);
   // By offset, as the packet lays them out.
@@ -275,42 +333,81 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
 
 size_t Diagnostics::formatSchema(char* buf, size_t cap) const {
   const FillMask fills[] = {
-      {"vehicle", vehicleFillMask()},
+      {"vehicle", vehicleFillMask(boundProfile())},
       {"power", powerFillMask()},
   };
-  return formatSchemaJson(buf, cap, frame::kSpecVersion, config::kBleNamePrefix, config::kFrameRateHz, fills,
+  return formatSchemaJson(buf, cap, frame::kSpecVersion, config::kBleNamePrefix, vehicle::frameHz(boundProfile()), fills,
                           sizeof(fills) / sizeof(fills[0]));
 }
 
 size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
   char emit[12], run[12], cal[12];
-  snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(config::kFrameRateHz));
+  snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(vehicle::frameHz(boundProfile())));
   const CentiVolts r = centiVolts(config::kEngineRunningV);
   snprintf(run, sizeof(run), "%lu.%02lu", r.whole, r.hundredths);
   const unsigned k = static_cast<unsigned>(config::kSupplyCalibration * 1000.0f + 0.5f);
   snprintf(cal, sizeof(cal), "%u.%03u", k / 1000, k % 1000);
-  // The PIDs polled, from Config.h's kObdPolls: "0C,11,...".
+  // The bound profile's Mode 0x01 PIDs: "0C,11,...".
+  const vehicle::Profile& bound = boundProfile();
+  config::ObdPoll polls[vehicle::kMaxObdPolls] = {};
+  const size_t count = vehicle::obdPolls(bound, polls);
   char pids[3 * config::kObdChannelCount + 1] = "";
   size_t at = 0;
-  for (size_t i = 0; i < config::kObdPollCount; i++) {
-    if (config::kObdPolls[i].every == 0) continue;
-    const obd2::PidDecoder* d = obd2::decoderFor(config::kObdPolls[i].field);
+  for (size_t i = 0; i < count; i++) {
+    if (polls[i].every == 0) continue;
+    const obd2::PidDecoder* d = obd2::decoderFor(polls[i].field);
     at += static_cast<size_t>(snprintf(pids + at, sizeof(pids) - at, "%s%02X", at ? "," : "", d->pid));
   }
+  // Its DIDs: "5881,586F", empty for none.
+  char dids[5 * kMaxDidChannels + 1] = "";
+  at = 0;
+  for (const uds::DidDecoder& d : bound.dids)
+    at += static_cast<size_t>(
+        snprintf(dids + at, sizeof(dids) - at, "%s%04X", at ? "," : "", static_cast<unsigned>(d.did)));
   const CfgItem cfg[] = {
       {"hw", board::kHardwareName, true},
-      {"vehicle", "obd2", true},
+      {"vehicle", bound.name, true},
       {"can", "auto 500/250", true},
       {"probe_kbps", "500", false},
       {"emit_hz", emit, false},
       {"run_v", run, false},
       {"supply_cal", cal, false},
       {"pids", pids, true},
+      {"dids", dids, true},
   };
   // The commands the BLE Console accepts: the report-only ones, and a number
   // for status lines.
   return formatDeviceInfoJson(buf, cap, buildInfo(), cfg, sizeof(cfg) / sizeof(cfg[0]),
-                              "[\"D\",\"E\",\"V\",\"P\",\"n\"]");
+                              "[\"D\",\"E\",\"V\",\"P\",\"PROFILE\",\"n\"]");
+}
+
+const vehicle::Profile& Diagnostics::boundProfile() const {
+  return vehicle::boundProfile(binding_);
+}
+
+size_t Diagnostics::formatProfile(char* buf, size_t cap) const {
+  detail::Out o{buf, cap, 0};
+  const vehicle::Profile& bound = boundProfile();
+  if (&bound != &vehicle::kObd2) {
+    o.put("Profile: %s, bound to VIN %s\n", bound.name, binding_.vin);
+  } else {
+    o.put("Profile: obd2, none bound\n");
+  }
+  if (obd_.ecuFound) {
+    o.put("This car: VIN %s, running %s (%s)\n", obd_.vin[0] ? obd_.vin : "none", obd_.profile ? obd_.profile : "obd2",
+          sessionReasonText(obd_.profileReason));
+  } else {
+    o.put("This car: not found yet\n");
+  }
+  o.put("Profiles:");
+  for (const vehicle::Profile* p : vehicle::kProfiles) o.put(" %s", p->name);
+  o.put("\nPROFILE <name> binds one to this car; PROFILE obd2 clears it\n");
+  return o.len;
+}
+
+void Diagnostics::printProfile() {
+  char text[256];
+  console_.print(text, formatProfile(text, sizeof(text)));
 }
 
 }  // namespace gnimu
