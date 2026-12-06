@@ -30,7 +30,7 @@ struct JobTable {
 // The console's D-report buffer. test_text checks that the worst case
 // (every counter at 10 digits) fits, so a report that grows fails a test
 // rather than losing its last lines on the device.
-constexpr size_t kReportMaxBytes = 4096;
+constexpr size_t kReportMaxBytes = 5120;
 
 // The widest a report line gets below the job table, with counters at any
 // size a device reaches in practice (test_text checks it): narrow enough to
@@ -39,6 +39,60 @@ constexpr size_t kReportLineColumns = 73;
 
 // Text of the on-request diagnostics report, formatted into a caller buffer so
 // it can be tested on a host. Output is truncated, never overrun.
+// The vehicle profile's 0x22 polling, and a line or two per DID, as the OBD
+// channels have. Nothing for a profile with no DIDs.
+inline void formatDidLines(detail::Out &o, const ObdSummary &obd) {
+  if (obd.didCount == 0) return;
+  const DidStats &s = obd.didStats;
+  if (!obd.ecuFound) {
+    // Each DID says "not polling" below.
+  } else if (!obd.didActive) {
+    o.put("UDS: 0x22 waits for the poll schedule\n");
+  } else {
+    if (s.singles) {
+      o.put("UDS: 0x22 one DID per request (several failed)");
+    } else {
+      o.put("UDS: 0x22 up to %u DIDs per request", static_cast<unsigned>(obd.didsPerRequest));
+    }
+    o.put(", requests %lu\n     replies %lu, timeouts %lu\n     malformed %lu, refused %lu\n",
+          static_cast<unsigned long>(s.requests), static_cast<unsigned long>(s.replies),
+          static_cast<unsigned long>(s.timeouts), static_cast<unsigned long>(s.malformed),
+          static_cast<unsigned long>(s.refused));
+  }
+  for (size_t i = 0; i < obd.didCount && i < kMaxDidChannels; i++) {
+    const DidChannelView &c = obd.dids[i];
+    if (c.state == ChannelState::Off) continue;
+    o.put("UDS: %04X %s: ", static_cast<unsigned>(c.did), c.name);
+    if (!obd.ecuFound || !obd.didActive) {
+      o.put("not polling");
+    } else if (c.state == ChannelState::Unknown) {
+      o.put("asking alone first");
+    } else if (c.state == ChannelState::Unsupported) {
+      o.put("unanswered, asked for alone again later");
+    } else if (c.state == ChannelState::Refused) {
+      o.put("refused by the ECU");
+    } else {
+      if (c.state == ChannelState::Silent) {
+        o.put("NOT ANSWERING");
+      } else if (c.fresh) {
+        const long tenths = static_cast<long>(fabsf(c.value) * 10.0f + 0.5f);
+        o.put("%s%ld.%ld%s%s", c.value < 0 ? "-" : "", tenths / 10, tenths % 10, c.unit[0] ? " " : "", c.unit);
+      } else {
+        o.put("stale");
+      }
+      o.put(", every %lu ms, requests %lu\n     replies %lu, misses %lu", static_cast<unsigned long>(c.periodMs),
+            static_cast<unsigned long>(c.requests), static_cast<unsigned long>(c.replies),
+            static_cast<unsigned long>(c.misses));
+      if (c.replies) {
+        o.put(", reply avg %lu, max %lu ms", static_cast<unsigned long>(c.replyAvgMs),
+              static_cast<unsigned long>(c.replyMaxMs));
+      }
+      if (c.skipped) o.put("\n     skipped turns %lu", static_cast<unsigned long>(c.skipped));
+    }
+    o.put("\n");
+  }
+}
+
 inline size_t formatReport(char *buf, size_t cap, const JobTable &t, const DeviceStatus &d) {
   detail::Out o{buf, cap, 0};
   if (cap)
@@ -161,6 +215,10 @@ inline size_t formatReport(char *buf, size_t cap, const JobTable &t, const Devic
     o.put("OBD: ECU 0x%03lX, requests to 0x%03lX%s\n     answered: %s\n", static_cast<unsigned long>(d.obd.responseId),
           static_cast<unsigned long>(d.obd.requestId), d.obd.requestId == obd2::kFunctionalRequestId ? ", everyone" : "",
           ids);
+    o.put("OBD: VIN %s, profile %s\n     (%s", d.obd.vin[0] ? d.obd.vin : "none", d.obd.profile ? d.obd.profile : "obd2",
+          sessionReasonText(d.obd.profileReason));
+    if (d.obd.bound[0] && d.obd.profileReason != SessionReason::Match) o.put(", bound to %s", d.obd.bound);
+    o.put(")\n");
   } else if (d.obd.nothingToPoll) {
     o.put("OBD: answered: %s\n     none supports the polled PIDs, asking again later\n", ids);
   } else {
@@ -171,13 +229,19 @@ inline size_t formatReport(char *buf, size_t cap, const JobTable &t, const Devic
   } else if (d.obd.ecuFound && d.obd.bundles.active) {
     const BundleStats &b = d.obd.bundles;
     const uint32_t tenths = b.requests ? static_cast<uint32_t>(static_cast<uint64_t>(b.pidsAsked) * 10 / b.requests) : 0;
-    o.put("OBD: multi-PID %lu requests, %lu.%lu PIDs each, busiest %u\n"
-          "     replies %lu, failed %lu, late cycles %lu\n",
+    o.put("OBD: multi-PID %lu requests, %lu.%lu PIDs each\n     replies %lu, failed %lu\n",
           static_cast<unsigned long>(b.requests), static_cast<unsigned long>(tenths / 10),
-          static_cast<unsigned long>(tenths % 10), static_cast<unsigned>(b.busiest), static_cast<unsigned long>(b.replies),
-          static_cast<unsigned long>(b.failures), static_cast<unsigned long>(b.late));
+          static_cast<unsigned long>(tenths % 10), static_cast<unsigned long>(b.replies),
+          static_cast<unsigned long>(b.failures));
   } else if (d.obd.ecuFound && !d.obd.bundling) {
     o.put("OBD: one PID per request (Config.h)\n");
+  }
+  if (d.obd.ecuFound && d.obd.ticking) {
+    const TickStats &t = d.obd.ticks;
+    o.put("Polling: a tick every %lu ms, busiest %lu requests\n     ticks %lu, late %lu, dropped requests %lu\n",
+          static_cast<unsigned long>(d.obd.tickMs), static_cast<unsigned long>(t.busiest),
+          static_cast<unsigned long>(t.ticks), static_cast<unsigned long>(t.late),
+          static_cast<unsigned long>(t.dropped));
   }
   for (size_t i = 0; i < d.obd.channelCount && i < kMaxObdChannels; i++) {
     const ObdChannelView &c = d.obd.channels[i];
@@ -208,9 +272,11 @@ inline size_t formatReport(char *buf, size_t cap, const JobTable &t, const Devic
         o.put(", reply avg %lu, max %lu ms", static_cast<unsigned long>(c.replyAvgMs),
               static_cast<unsigned long>(c.replyMaxMs));
       }
+      if (c.skipped) o.put("\n     skipped turns %lu", static_cast<unsigned long>(c.skipped));
     }
     o.put("\n");
   }
+  formatDidLines(o, d.obd);
   o.put("Vehicle: %s\n", vehicleActivityName(d.obd.activity));
   o.put("BLE: %s, MTU %u, sent %lu, failed %lu,\n     refused %lu, max send %lu\xCE\xBCs\n",
         d.ble.connected ? "connected" : "disconnected", static_cast<unsigned>(d.ble.stats.mtu),

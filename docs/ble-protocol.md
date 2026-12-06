@@ -36,20 +36,22 @@ Capabilities **12** (vehicle and power). Every field not listed here is sent as 
 | Frame field | Block, bit | Offset | Source | Polled every | Valid when answered within |
 |---|---|---|---|---|---|
 | Header | — | 0–7 | Device time, sequence, capabilities, state | — | Always valid |
-| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C` | 25 ms | 1 s |
-| Throttle position | vehicle, 1 | 77 | `0x11` | 25 ms | 1 s |
-| Accelerator pedal position | vehicle, 2 | 79 | `0x49` | 25 ms | 1 s |
-| Vehicle speed | vehicle, 3 | 81 | `0x0D` | 100 ms | 1 s |
+| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C`; `bmw-f87`: UDS 0x22 DID `4807` | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Throttle position | vehicle, 1 | 77 | `0x11`; `bmw-f87`: `4600`, the opening, 0 % closed | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Accelerator pedal position | vehicle, 2 | 79 | `0x49`; `bmw-f87`: `480B`, travel, 0 % at rest | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Vehicle speed | vehicle, 3 | 81 | `0x0D` | 100 ms; `bmw-f87` 200 ms | 1 s |
 | Coolant temperature | vehicle, 4 | 83 | `0x05`, or `0x67` when the car lists only that (the Santa Cruz) | 1 s | 3 s |
 | Intake air temperature | vehicle, 5 | 85 | `0x0F` | 1 s | 3 s |
 | Ambient air temperature | vehicle, 6 | 87 | `0x46` | 5 s | 15 s |
 | Oil temperature | vehicle, 7 | 89 | `0x5C` | 1 s | 3 s |
 | Charge air cooler temperature | vehicle, 9 | 93 | `0x77` | 1 s | 3 s |
-| Boost pressure | vehicle, 11 | 97 | `0x0B` (intake manifold pressure) minus `0x33` (barometric pressure) | 100 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
+| Boost pressure | vehicle, 11 | 97 | `0x0B` (intake manifold pressure) minus `0x33` (barometric pressure); `bmw-f87`: `4205` (boost pressure, absolute) minus `0x33` | 100 ms; `bmw-f87` 40 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
 | Fuel level | vehicle, 12 | 99 | `0x2F` | 5 s | 15 s |
+| Oil pressure | vehicle, 10 | 95 | `bmw-f87` only: `586F` (absolute) minus `0x33` | 80 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
+| Gear | vehicle, 24 | 120 | `bmw-f87` only: `5881`: 0 neutral, 1–6, −1 reverse | 80 ms | 1 s |
 | Supply voltage | power, 0 | 134 | The supply ADC, through the carrier's ÷11 divider | — | Always, once the first reading is taken |
 
-A field is polled only if the car's support bitmaps list its PID; one the car doesn't support stays invalid, and the log says so at the start of each session (`OBD: PID 5C Oil temp not supported - not polled`). Of the two cars tested, the M2 supports all of these but charge air cooler temperature, and the Santa Cruz all but oil and charge air cooler temperature. A value is valid while it's fresh: answered within three of its poll periods, and never less than a second (`kStalePeriods`, `kChannelStaleMs`). The polling itself, several PIDs per request, is in [architecture.md](architecture.md#polling).
+The `bmw-f87` sources are the M2's DME through its [vehicle profile](architecture.md#vehicle-profiles), once it's bound to the car: the DME refreshes them at 50–100 Hz over 0x22, against 5 Hz over Mode 0x01; each DID is asked for alone before it's polled, and one the DME doesn't answer stays invalid, asked for again every 5 s (`UDS: DID 5881 Gear unanswered - asking for it alone every 5 s`). Boost from `4205` isn't yet checked under load, nor pedal and throttle with the pedal held. A field is polled only if the car's support bitmaps list its PID; one the car doesn't support stays invalid, and the log says so at the start of each session (`OBD: PID 5C Oil temp not supported - not polled`). Of the two cars tested, the M2 supports all of these but charge air cooler temperature, and the Santa Cruz all but oil and charge air cooler temperature. The periods are `obd2`'s, on its 50 ms tick; on `bmw-f87`'s 40 ms tick the other Mode 0x01 periods scale with it (1 s becomes 800 ms, valid within 2.4 s; 5 s becomes 4 s, within 12 s). A value is valid while it's fresh: answered within three of its poll periods, and never less than a second (`kStalePeriods`, `kChannelStaleMs`). The polling itself, several PIDs per request, is in [architecture.md](architecture.md#polling).
 
 More vehicle fields come as the firmware polls more PIDs, or reads them some other way. Each new one fills its existing frame field, so the frame and any app setup already made don't change.
 
@@ -57,7 +59,7 @@ More vehicle fields come as the firmware polls more PIDs, or reads them some oth
 
 ## Rate
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate: one frame every poll cycle (`kCycleMs`, 25 ms, so 40 Hz) while a client is subscribed. Each frame carries the reply to the previous cycle's request, so every frame has a new sample of RPM, throttle and pedal, all from the same reply, and the latest value of every other field (see [The cycle](architecture.md#the-cycle)).
+Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate while a client is subscribed: one frame every `frameMs` of the bound vehicle profile, 50 ms (20 Hz) for `obd2` and 40 ms (25 Hz) for `bmw-f87`, the rate the schema's `r` and Device info's `emit_hz` give. Each frame has every field's latest value. Frames run on their own clock, apart from the requests, so a value's age in a frame varies by up to one of its poll periods (see [The rates](architecture.md#the-rates)).
 
 AutoXDL accepts frames at whatever rate the device sends them and aligns the values to its GNSS source's cadence, with each recorded row carrying the latest value.
 
@@ -109,10 +111,10 @@ Gnimu CAN Protocol
 The schema characteristic returns what the device fills, as defined by the frame spec:
 
 ```json
-{"v":1,"d":"Gnimu-CAN","r":40,"fill":{"vehicle":6911,"power":1}}
+{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":6911,"power":1}}
 ```
 
-`vehicle` 6911 is bits 0–7, 9, 11 and 12: every field Gnimu-CAN can fill. It's fixed by the build, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
+`vehicle` 6911 is bits 0–7, 9, 11 and 12: every field `obd2` can fill. With a profile bound it also has the profile's fields (gear and oil pressure for `bmw-f87`), since either may run. It's fixed from boot by the binding, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
 
 ## Device info
 
@@ -121,20 +123,21 @@ The device info characteristic returns the build and current settings, in the [f
 | Key | Example | Meaning |
 |---|---|---|
 | `hw` | `"12v"` | Hardware profile |
-| `vehicle` | `"obd2"` | Vehicle profile |
+| `vehicle` | `"obd2"` | The bound vehicle profile (`PROFILE`), `"obd2"` if none: `"obd2"` or `"bmw-f87"`. It runs only in the car it's bound to; `obd2` runs in any other |
 | `can` | `"auto 500/250"` | CAN bit rates tried, in order |
 | `probe_kbps` | `500` | Gateway probe bit rate |
-| `emit_hz` | `40` | Frame rate: 1000 / `kCycleMs` |
+| `emit_hz` | `20` | Frame rate: 1000 / the bound profile's `frameMs` |
 | `run_v` | `13.20` | Engine-running threshold, V |
 | `supply_cal` | `1.028` | Supply calibration factor |
-| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 0x01 PIDs polled, from `kObdPolls`: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
+| `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 0x01 PIDs the bound profile polls, from `kObdPolls` with its changes: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
+| `dids` | `""` | The bound vehicle profile's UDS 0x22 DIDs: empty for `obd2`, `"4807,480B,4600,4205,5881,586F"` for `bmw-f87`, whose `pids` then leave out `0C`, `11`, `49` and `0B` |
 
-It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","V","P","n"]`.
+It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","V","P","PROFILE","n"]`.
 
 ```json
 {"v":1,"build":{"rev":"7f7efe5f4d6a","utc":"2026-10-30T17:27:43Z","target":"esp32c6"},
- "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":40,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F"},
- "console":["D","E","V","P","n"]}
+ "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":20,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F","dids":""},
+ "console":["D","E","V","P","PROFILE","n"]}
 ```
 
 The `V` console command prints the same settings, as text.
@@ -157,9 +160,10 @@ The Console characteristic is the [protocol's Console](https://github.com/c20d-u
 | `E n` | The last *n* events |
 | `V` | Version and settings |
 | `P` | Protocol setup for an app |
+| `PROFILE` | The vehicle profile bound, and this car's VIN and the profile it runs |
 | a number *n* | `status line once a second` (or `status line off` for `0`), then the status line once a second, *n* times, each its own reply starting `> n` |
 
-`C`, `L` and `R` change the device, and are refused over BLE (`> R`, then `not available over BLE without bonding`). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
+`C`, `L`, `R` and `PROFILE <name>` change the device, and are refused over BLE (`> R`, then `not available over BLE without bonding`). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
 
 The `D` report keeps its lines below the job table within 73 columns, so a phone can show it unwrapped: longer lines, such as each channel's, continue on an indented second line.
 

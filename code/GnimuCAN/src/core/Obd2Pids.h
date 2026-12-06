@@ -98,14 +98,14 @@ constexpr uint8_t kLongestPid = longer(longestIn(kPidDecoders, kPidDecoderCount)
                                               longestIn(kAltDecoders, kAltDecoderCount)));
 
 // The helper decoder for `pid`, or nullptr.
-inline const PidDecoder* helperFor(uint8_t pid) {
+constexpr const PidDecoder* helperFor(uint8_t pid) {
   for (size_t i = 0; i < kHelperDecoderCount; i++)
     if (kHelperDecoders[i].pid == pid) return &kHelperDecoders[i];
   return nullptr;
 }
 
 // The decoder for `field`, or nullptr when it has none.
-inline const PidDecoder* decoderFor(frame::Field field) {
+constexpr const PidDecoder* decoderFor(frame::Field field) {
   for (size_t i = 0; i < kPidDecoderCount; i++)
     if (kPidDecoders[i].field == field) return &kPidDecoders[i];
   return nullptr;

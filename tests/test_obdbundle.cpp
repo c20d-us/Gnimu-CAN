@@ -4,11 +4,11 @@
 
 // Multi-PID polling: the request and flow control frames, splitting a reply,
 // receiving a reply of several frames, the schedule built from the real
-// channel table, and the poller asking for several PIDs per request: the
-// cycle, flow control, PIDs left out, failures, replies that stop after
-// their first frame, the fall back to one PID per request,
-// and not falling back when the car has only gone quiet or the engine has
-// stopped.
+// channel table and each profile's, and the poller asking for several PIDs
+// per request on the schedule's ticks: flow control, PIDs left out,
+// failures, replies that stop after their first frame, the fall back to one
+// PID per request, and not falling back when the car has only gone quiet or
+// the engine has stopped.
 
 #include <assert.h>
 #include <stdio.h>
@@ -18,7 +18,7 @@
 #include "../code/GnimuCAN/src/core/IsoTp.h"
 #include "../code/GnimuCAN/src/core/Obd2.h"
 #include "../code/GnimuCAN/src/core/ObdPoller.h"
-#include "../code/GnimuCAN/src/core/ObdSchedule.h"
+#include "../code/GnimuCAN/src/core/PollTicks.h"
 
 using namespace gnimu;
 
@@ -141,53 +141,87 @@ static void testIsoTp() {
   assert(rx.frame(sf, 8) == Rx::Step::Failed);
 }
 
-// The real channel table (Config.h), as the firmware schedules it: the
-// busiest request, and every cycle within it.
+// The real channel table (Config.h), as the firmware schedules it: every
+// tick's PIDs in one request, and each profile's busiest tick within the
+// request cap's share.
 static void testRealSchedule() {
   const size_t n = config::kObdChannelCount;
   uint32_t every[n];
+  RequestKind kind[n];
   uint32_t offset[n];
-  bool active[n];
   for (size_t i = 0; i < n; i++) {
-    every[i] = config::kHelperEvery;  // the helper channels come last
+    every[i] = config::helperEvery(vehicle::kObd2.tickMs);  // the helper channels come last
     if (i < config::kObdPollCount) every[i] = config::kObdPolls[i].every;
-    active[i] = every[i] > 0;
+    kind[i] = RequestKind::Mode01;
   }
-  const uint32_t busiest = buildSchedule(every, active, n, offset);
-  const uint32_t cycles = scheduleCycles(every, active, n);
-  assert(cycles == 200);
-  assert(busiest == 4);
-  assert(busiest <= config::kObdMaxPidsPerRequest);
+  const ScheduleLimits lim = {static_cast<uint8_t>(config::kObdMaxPidsPerRequest), 2};
+  const uint32_t busiest = buildSchedule(every, kind, n, lim, offset);
+  const uint32_t ticks = scheduleTicks(every, n);
+  assert(ticks == 100);  // 5 s on obd2's 50 ms tick
+  assert(busiest == 1);  // one request a tick
   uint32_t most = 0;
-  for (uint32_t k = 0; k < cycles; k++) {
+  for (uint32_t k = 0; k < ticks; k++) {
     uint32_t load = 0;
     for (size_t i = 0; i < n; i++)
-      if (active[i] && k % every[i] == offset[i]) load++;
+      if (every[i] > 0 && k % every[i] == offset[i]) load++;
     if (load > most) most = load;
-    assert(load >= 3);  // RPM, Throttle and Pedal, every cycle
+    assert(load >= 3);  // RPM, Throttle and Pedal, every tick
   }
-  assert(most == busiest);
+  assert(most <= config::kObdMaxPidsPerRequest);
   // The same table, the same schedule.
   uint32_t again[n];
-  buildSchedule(every, active, n, again);
+  buildSchedule(every, kind, n, lim, again);
   assert(memcmp(offset, again, sizeof(again)) == 0);
+  // Each profile's busiest tick, as the firmware checks it: obd2 one
+  // request; bmw-f87 a Mode 0x01 request and three pairs of DIDs, the most
+  // its 40 ms tick allows.
+  static_assert(config::busiestTick(vehicle::kObd2, vehicle::kObd2.tickMs) == 1, "obd2: one request a tick");
+  static_assert(config::busiestTick(vehicle::kBmwF87, vehicle::kBmwF87.tickMs) == 4,
+                "bmw-f87: Mode 0x01 and three pairs of DIDs");
+  static_assert(config::maxRequestsPerTick(50) == 5 && config::maxRequestsPerTick(40) == 4, "100 a second");
+  // Each schedule repeats within the ticks the builder looks at (obd2 every
+  // 100 ticks, bmw-f87 every 500), so the busiest ticks above are exact. A
+  // 33 ms tick puts barometric pressure every 151 ticks, and the build would
+  // refuse it.
+  static_assert(config::scheduleRepeats(vehicle::kObd2, 50) && config::scheduleRepeats(vehicle::kBmwF87, 40) &&
+                    config::scheduleRepeats(vehicle::kObd2, 40),
+                "today's schedules repeat within kMaxScheduleTicks");
+  static_assert(!config::scheduleRepeats(vehicle::kBmwF87, 33) && !config::scheduleRepeats(vehicle::kObd2, 33),
+                "a 33 ms tick: the schedule repeats too late to check");
+  const uint32_t fits[] = {1000, 1}, tooLong[] = {1001, 2};
+  assert(repeatsWithinLimit(fits, 2) && !repeatsWithinLimit(tooLong, 2));
 }
 
 static void testScheduleSpreads() {
-  // Four channels every 4 cycles: one per cycle, not all in one.
+  // Four PIDs every 4 ticks: all in one request, not a request each tick.
   const uint32_t every[] = {4, 4, 4, 4, 0};
-  const bool active[] = {true, true, true, true, false};
+  const RequestKind pids[] = {RequestKind::Mode01, RequestKind::Mode01, RequestKind::Mode01, RequestKind::Mode01,
+                              RequestKind::Mode01};
   uint32_t offset[5];
-  assert(buildSchedule(every, active, 5, offset) == 1);
-  assert(offset[0] == 0 && offset[1] == 1 && offset[2] == 2 && offset[3] == 3 && offset[4] == 0);
-  assert(scheduleCycles(every, active, 5) == 4);
+  assert(buildSchedule(every, pids, 5, {6, 2}, offset) == 1);
+  assert(offset[0] == 0 && offset[1] == 0 && offset[2] == 0 && offset[3] == 0 && offset[4] == 0);
+  assert(scheduleTicks(every, 5) == 4);
+  // One PID per request: one a tick.
+  assert(buildSchedule(every, pids, 5, {1, 2}, offset) == 1);
+  assert(offset[0] == 0 && offset[1] == 1 && offset[2] == 2 && offset[3] == 3);
+  // Four DIDs every 4, two to a request: paired, the pairs on ticks apart.
+  const RequestKind dids[] = {RequestKind::Did, RequestKind::Did, RequestKind::Did, RequestKind::Did,
+                              RequestKind::Did};
+  assert(buildSchedule(every, dids, 5, {6, 2}, offset) == 1);
+  assert(offset[0] == offset[1] && offset[2] == offset[3] && offset[0] != offset[2]);
+  // A PID every tick and DIDs every 2: the DIDs share ticks with the PID's
+  // request but never with each other past a pair.
+  const uint32_t mixed[] = {1, 2, 2, 2, 2};
+  const RequestKind mixedKind[] = {RequestKind::Mode01, RequestKind::Did, RequestKind::Did, RequestKind::Did,
+                                   RequestKind::Did};
+  assert(buildSchedule(mixed, mixedKind, 5, {6, 2}, offset) == 2);
 }
 
-// A poller over five channels: RPM and Throttle every cycle (20 ms), Speed
+// A poller over five channels: RPM and Throttle every tick (20 ms), Speed
 // and Fuel every 5 (100 ms), Coolant every 50 (1 s).
 static const PollChannelConfig kFive[] = {
     {0x0C, 20, 2}, {0x11, 20, 1}, {0x0D, 100, 1}, {0x2F, 100, 1}, {0x05, 1000, 1}};
-static const PollerConfig kBundled = {50, 9, 3, 5000, 3, 20, 6, 3};
+static const PollerConfig kBundled = {50, 9, 3, 5000, 3, 6, 3};
 // PID 00 bitmap: 05, 0C, 0D and 11 (and 0x20, more bitmaps).
 static const uint32_t kSupport = (1u << (32 - 0x05)) | (1u << (32 - 0x0C)) | (1u << (32 - 0x0D)) |
                                  (1u << (32 - 0x11));
@@ -248,24 +282,39 @@ static void startBundled(ObdPoller<5>& p, uint32_t now, bool askEveryone = false
   assert(p.supportKnown());
 }
 
-// One cycle's beat, then whatever request it lets go.
+// The poller on the schedule's ticks, one request a tick at most, as
+// VehicleLink runs it (no DIDs here).
 template <size_t N>
-static bool beatNext(ObdPoller<N>& p, uint32_t now, CanFrame& req) {
-  p.beat();
-  return p.next(now, req);
+struct Ticked {
+  ObdPoller<N>& p;
+  DidPoller<1> d{nullptr, 0, {50, 5000, 3, 3}};
+  PollTicks<N, 1> t;
+  uint32_t busiest = 0;
+  Ticked(ObdPoller<N>& poller, uint8_t pidsPerRequest) : p(poller), t(poller, d, {20, pidsPerRequest, 1, 1}) {}
+};
+
+// One tick, then whatever request it lets go. The schedule starts at the
+// first tick once support is known, and again in a new session.
+template <size_t N>
+static bool tickNext(Ticked<N>& tk, uint32_t now, CanFrame& req) {
+  if (!tk.p.scheduled()) tk.t.stop();
+  if (!tk.t.started() && tk.p.ready()) tk.busiest = tk.t.start();
+  tk.t.tick(now);
+  return tk.t.started() ? tk.t.next(now, req) : tk.p.next(now, req);
 }
 
 static void testBundledRequests() {
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
-  assert(beatNext(p, now, req));
-  assert(p.takeStartedBundling() && !p.takeStartedBundling());
-  assert(p.bundleStats().active && p.bundleStats().busiest == 3);
-  assert(p.channel(0).every == 1 && p.channel(2).every == 5 && p.channel(4).every == 50);
-  // Cycle 0: RPM, Throttle and whichever 100 ms channel starts there.
-  assert(req.id == 0x7E0 && req.data[1] == 0x01 && req.data[0] == 4);
+  assert(tickNext(tk, now, req));
+  assert(tk.t.started() && p.bundleStats().active && tk.busiest == 1);
+  assert(tk.t.every(RequestKind::Mode01, 0) == 1 && tk.t.every(RequestKind::Mode01, 2) == 5 &&
+         tk.t.every(RequestKind::Mode01, 4) == 50);
+  // The first tick: every channel at once, for the first values.
+  assert(req.id == 0x7E0 && req.data[1] == 0x01 && req.data[0] == 6);
   assert(asks(req, 0x0C) && asks(req, 0x11));
   CanFrame f[4];
   size_t n = answer(req, f);
@@ -274,15 +323,15 @@ static void testBundledRequests() {
   assert(p.channel(0).valid && p.channel(0).data[0] == 0x1A && p.channel(0).data[1] == 0xF8);
   assert(p.channel(0).replies == 1 && p.channel(0).replyMsMax == 8);
   assert(p.bundleStats().replies == 1);
-  // The next request waits for the next beat, however long that takes.
-  assert(!p.next(now + 19, req) && !p.next(now + 100, req));
-  // The rest of a second of beats, each answered at once: RPM and Throttle in
+  // The next request waits for the next tick, however long that takes.
+  assert(!tk.t.next(now + 19, req) && !tk.t.next(now + 100, req));
+  // The rest of a second of ticks, each answered at once: RPM and Throttle in
   // every request, Speed and Fuel in every fifth, Coolant once.
   uint32_t requests = 1;
   uint32_t speed = 0, coolant = 0;
   for (int k = 1; k < 50; k++) {
     now += 20;
-    assert(beatNext(p, now, req));
+    assert(tickNext(tk, now, req));
     requests++;
     assert(asks(req, 0x0C) && asks(req, 0x11));
     if (asks(req, 0x0D)) speed++;
@@ -291,18 +340,19 @@ static void testBundledRequests() {
     deliver(p, f, n, now + 5);
   }
   assert(requests == 50);
-  assert(speed == 9);
+  assert(speed == 9);  // and in the first request
   assert(coolant == 1);
   assert(p.channel(0).replies == 50 && p.channel(0).timeouts == 0);
-  assert(p.bundleStats().failures == 0 && p.bundleStats().late == 0);
+  assert(p.bundleStats().failures == 0 && tk.t.stats().late == 0);
 }
 
 static void testFlowControlToThePhysicalAddress() {
   // Asking everyone (0x7DF), flow control still goes to the ECU itself.
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   startBundled(p, 1000, true);
   CanFrame req;
-  assert(beatNext(p, 1000, req) && req.id == 0x7DF);
+  assert(tickNext(tk, 1000, req) && req.id == 0x7DF);
   CanFrame f[4];
   const size_t n = answer(req, f);
   deliver(p, f, n, 1005);  // checks the flow control's address
@@ -311,6 +361,7 @@ static void testFlowControlToThePhysicalAddress() {
 
 static void testLeftOut() {
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
@@ -318,14 +369,14 @@ static void testLeftOut() {
   // Throttle left out of three replies: it alone counts timeouts, and stops
   // answering, but keeps its turns; multi-PID polling is fine.
   for (int i = 0; i < 3; i++, now += 20) {
-    assert(beatNext(p, now, req) && asks(req, 0x11));
+    assert(tickNext(tk, now, req) && asks(req, 0x11));
     const size_t n = answer(req, f, 0x11);
     deliver(p, f, n, now + 5);
   }
   assert(p.channel(1).timeouts == 3 && p.channel(1).state == ChannelState::Silent);
   assert(p.channel(0).replies == 3 && p.channel(0).timeouts == 0);
   assert(p.bundleStats().failures == 0);
-  assert(beatNext(p, now, req) && asks(req, 0x11));
+  assert(tickNext(tk, now, req) && asks(req, 0x11));
   // It answers again.
   deliver(p, f, answer(req, f), now + 5);
   assert(p.channel(1).state == ChannelState::Polling && p.channel(1).replies == 1);
@@ -333,40 +384,41 @@ static void testLeftOut() {
 
 static void testFallBack() {
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
   CanFrame f[4];
   // Two timeouts, then a good reply: the count starts over.
   for (int i = 0; i < 2; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
   assert(p.bundleStats().failures == 2 && !p.takeFellBack());
   assert(p.channel(0).timeouts == 0);  // the request failed, not the channels
-  assert(beatNext(p, now, req));
+  assert(tickNext(tk, now, req));
   deliver(p, f, answer(req, f), now + 5);
   now += 20;
   // A reply with a PID not asked for, "not supported", a timeout: three in
   // a row.
-  assert(beatNext(p, now, req) && !asks(req, 0x46));
+  assert(tickNext(tk, now, req) && !asks(req, 0x46));
   const uint8_t stranger[] = {5, 0x41, 0x0C, 0x1A, 0xF8, 0x46, 0x80};
   p.onFrame(frameOf(0x7E8, stranger, sizeof(stranger)), now + 3);
   assert(p.bundleStats().failures == 3 && p.channel(0).replies == 1);
   now += 20;
-  assert(beatNext(p, now, req));
+  assert(tickNext(tk, now, req));
   const uint8_t refused[] = {3, 0x7F, 0x01, 0x12};
   p.onFrame(frameOf(0x7E8, refused, 4), now + 3);
   assert(p.channel(0).state == ChannelState::Polling);  // not refused: the request was
   now += 20;
-  assert(beatNext(p, now, req));
+  assert(tickNext(tk, now, req));
   p.checkTimeout(now + 50);
   // Whatever the failures were, one PID alone first: answered, with the
   // engine running, and it falls back, giving the last failure.
   assert(!p.takeFellBack());
   now += 60;
-  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered());
@@ -376,19 +428,20 @@ static void testFallBack() {
   assert(b.fellBack && !b.active && b.fault == BundleFault::Timeout && b.failures == 5);
   // One PID per request from now on.
   now += 60;
-  assert(beatNext(p, now, req) && req.data[0] == 2);
+  assert(tickNext(tk, now, req) && req.data[0] == 2);
 }
 
 static void testBusyIsNotAFailure() {
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   startBundled(p, 1000);
   CanFrame req;
-  assert(beatNext(p, 1000, req));
+  assert(tickNext(tk, 1000, req));
   const uint8_t busy[] = {3, 0x7F, 0x01, 0x21};
   p.onFrame(frameOf(0x7E8, busy, 4), 1003);
   assert(p.bundleStats().failures == 0);
   // Response pending: still waiting, past the usual timeout.
-  assert(beatNext(p, 1020, req));
+  assert(tickNext(tk, 1020, req));
   const uint8_t pending[] = {3, 0x7F, 0x01, 0x78};
   p.onFrame(frameOf(0x7E8, pending, 4), 1060);
   p.checkTimeout(1090);
@@ -397,64 +450,15 @@ static void testBusyIsNotAFailure() {
   assert(p.bundleStats().failures == 0 && p.bundleStats().replies == 1);
 }
 
-static void testLateCycles() {
-  ObdPoller<5> p(kFive, kBundled);
-  uint32_t now = 1000;
-  startBundled(p, now);
-  CanFrame req;
-  CanFrame f[4];
-  assert(beatNext(p, now, req));
-  // A reply slower than a cycle: the beat that comes meanwhile is late, and
-  // its request goes as soon as the reply is in.
-  p.beat();
-  assert(p.bundleStats().late == 1);
-  assert(!p.next(now + 20, req));
-  deliver(p, f, answer(req, f), now + 30);
-  assert(p.next(now + 30, req));
-  // Answered in time: nothing more until the next beat, which hasn't moved.
-  deliver(p, f, answer(req, f), now + 35);
-  assert(!p.next(now + 39, req));
-  assert(beatNext(p, now + 40, req));
-  assert(p.bundleStats().late == 1);
-  // Two beats with no request between (a reply very late): both are late,
-  // and their channels go together in the one request that follows.
-  p.beat();
-  p.beat();
-  assert(p.bundleStats().late == 3);
-  deliver(p, f, answer(req, f), now + 75);
-  assert(p.next(now + 75, req) && asks(req, 0x0C));
-  assert(!p.next(now + 79, req));
-}
-
-static void testFullRequestCarriesOver() {
-  // At most two PIDs per request: a cycle with three due sends the third in
-  // the next request, ahead of that cycle's own.
-  const PollChannelConfig three[] = {{0x0C, 20, 2}, {0x11, 20, 1}, {0x0D, 20, 1}};
-  const PollerConfig two = {50, 9, 3, 5000, 3, 20, 2, 3};
-  ObdPoller<3> p(three, two);
-  p.start(0x7E0, kSupport, 1000);
-  CanFrame req;
-  // The first request goes one PID at a time, until the ECU answers; a beat
-  // before then does nothing.
-  assert(beatNext(p, 1000, req) && req.data[0] == 2);
-  assert(p.bundleStats().late == 0 && !p.bundleStats().active);
-  const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
-  p.onFrame(frameOf(0x7E8, rpm, 5), 1005);
-  assert(beatNext(p, 1010, req) && req.data[0] == 3);
-  assert(asks(req, 0x0C) && asks(req, 0x11) && !asks(req, 0x0D));
-  const uint8_t r1[] = {6, 0x41, 0x0C, 0x1A, 0xF8, 0x11, 0x40};
-  p.onFrame(frameOf(0x7E8, r1, 7), 1015);
-  assert(beatNext(p, 1030, req) && asks(req, 0x0D) && asks(req, 0x0C) && !asks(req, 0x11));
-}
-
-// All five channels every cycle, so every reply spans two frames.
+// All five channels every tick, so every reply spans two frames.
 static const PollChannelConfig kFiveFast[] = {
     {0x0C, 20, 2}, {0x11, 20, 1}, {0x0D, 20, 1}, {0x2F, 20, 1}, {0x05, 20, 1}};
 
 // A reply's first frame, then nothing: the flow control didn't get through.
-static void stallAfterFirst(ObdPoller<5>& p, uint32_t& now) {
+static void stallAfterFirst(Ticked<5>& tk, uint32_t& now) {
+  ObdPoller<5>& p = tk.p;
   CanFrame req;
-  assert(beatNext(p, now, req) && req.data[0] == 6);
+  assert(tickNext(tk, now, req) && req.data[0] == 6);
   CanFrame f[4];
   assert(answer(req, f) == 2);
   p.onFrame(f[0], now + 5);
@@ -469,20 +473,21 @@ static void testNothingAfterFlowControl() {
   // control). RPM alone is answered, with the engine running: one PID per
   // request, and the reason says why.
   ObdPoller<5> p(kFiveFast, kBundled);
+  Ticked<5> tk(p, 6);
   p.setCheckChannel(0);
   uint32_t now = 1000;
   startBundled(p, now, true);
-  for (int i = 0; i < 3; i++) stallAfterFirst(p, now);
+  for (int i = 0; i < 3; i++) stallAfterFirst(tk, now);
   assert(!p.takeFellBack());
   CanFrame req;
-  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   p.settleCheck(true);
   assert(p.takeFellBack());
   const BundleStats& b = p.bundleStats();
   assert(b.fellBack && b.fault == BundleFault::NoRest && b.failures == 3);
-  assert(beatNext(p, now + 20, req) && req.data[0] == 2);
+  assert(tickNext(tk, now + 20, req) && req.data[0] == 2);
 }
 
 static void testMixedFailuresEngineStopped() {
@@ -490,36 +495,38 @@ static void testMixedFailuresEngineStopped() {
   // then two timeouts. RPM alone is answered, with the engine stopped: it
   // keeps multi-PID requests.
   ObdPoller<5> p(kFiveFast, kBundled);
+  Ticked<5> tk(p, 6);
   p.setCheckChannel(0);
   uint32_t now = 1000;
   startBundled(p, now);
-  stallAfterFirst(p, now);
+  stallAfterFirst(tk, now);
   CanFrame req;
   for (int i = 0; i < 2; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
   assert(!p.takeFellBack());
-  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x00, 0x00};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered());
   p.settleCheck(false);
   assert(!p.takeFellBack() && p.bundleStats().active);
   now += 60;
-  assert(beatNext(p, now, req) && req.data[0] > 2);
+  assert(tickNext(tk, now, req) && req.data[0] > 2);
 }
 
 static void testLostPartWayIsATimeout() {
   // Part of a reply after the flow control, then nothing: the flow control
   // got through, so it's a timeout, and it stays at the physical address.
   ObdPoller<5> p(kFiveFast, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   for (int i = 0; i < 3; i++) {
     CanFrame req;
-    assert(beatNext(p, now, req));
+    assert(tickNext(tk, now, req));
     // A 19-byte reply: three frames, the last never sent.
     uint8_t payload[19] = {0x41, 0x0C, 0x1A, 0xF8, 0x11, 0x40, 0x0D, 0x40, 0x2F, 0x40, 0x05, 0x40};
     CanFrame f[4];
@@ -536,20 +543,20 @@ static void testLostPartWayIsATimeout() {
   // is there and doesn't take multi-PID requests.
   assert(!p.takeFellBack());
   CanFrame req;
-  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
+  assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
   assert(p.checkAnswered() && !p.takeFellBack());
   assert(p.channel(0).data[0] == 0x1A);  // its value counts too, for the caller to judge
-  assert(!p.next(now + 20, req) && !p.next(now + 100, req));
+  assert(!tickNext(tk, now + 20, req) && !tickNext(tk, now + 40, req));
   p.settleCheck(true);
   assert(!p.checkAnswered() && p.takeFellBack());
   assert(p.bundleStats().fault == BundleFault::Timeout);
-  assert(beatNext(p, now + 100, req) && req.data[0] == 2);
+  assert(tickNext(tk, now + 100, req) && req.data[0] == 2);
   // A new session tries multi-PID requests again.
   startBundled(p, now + 1000);
   assert(!p.bundleStats().fellBack);
-  assert(beatNext(p, now + 1000, req) && req.data[0] > 2);
+  assert(tickNext(tk, now + 1000, req) && req.data[0] > 2);
 }
 
 static void testEngineStoppedKeepsMultiPid() {
@@ -557,16 +564,17 @@ static void testEngineStoppedKeepsMultiPid() {
   // requests a couple of seconds before it went quiet, but still answered
   // RPM alone, at 0: the car shutting down, not refusing them.
   ObdPoller<5> p(kFiveFast, kBundled);
+  Ticked<5> tk(p, 6);
   p.setCheckChannel(1);  // asks for Throttle alone, say
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(beatNext(p, now, req) && req.data[0] == 2 && req.data[2] == 0x11);
+  assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x11);
   const uint8_t thr[] = {3, 0x41, 0x11, 0x00};
   p.onFrame(frameOf(0x7E8, thr, 4), now + 5);
   assert(p.checkAnswered());
@@ -576,57 +584,59 @@ static void testEngineStoppedKeepsMultiPid() {
   // enough to ask again.
   now += 60;
   for (int i = 0; i < 2; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(beatNext(p, now, req) && req.data[0] > 2);
+  assert(tickNext(tk, now, req) && req.data[0] > 2);
 }
 
 static void testCarGoingQuietKeepsMultiPid() {
   // The car switches off: the ECU stops answering anything. Three timeouts,
   // then one PID alone goes unanswered too: not a multi-PID problem.
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(beatNext(p, now, req) && req.data[0] == 2);
+  assert(tickNext(tk, now, req) && req.data[0] == 2);
   p.checkTimeout(now + 50);
   now += 60;
   assert(!p.takeFellBack() && p.bundleStats().active && !p.bundleStats().fellBack);
   assert(p.bundleStats().failures == 3);
   // Still multi-PID; and if the car comes back, it carries on.
-  assert(beatNext(p, now, req) && req.data[0] > 2);
+  assert(tickNext(tk, now, req) && req.data[0] > 2);
   CanFrame f[4];
   deliver(p, f, answer(req, f), now + 5);
   assert(p.bundleStats().replies == 1);
   // Two more timeouts don't fall back either: the count started over.
   now += 60;
   for (int i = 0; i < 2; i++) {
-    assert(beatNext(p, now, req) && req.data[0] > 2);
+    assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(beatNext(p, now, req) && req.data[0] > 2);
+  assert(tickNext(tk, now, req) && req.data[0] > 2);
 }
 
 static void testBusyConfirmsTheEcu() {
   // One PID alone answered "busy" still shows the ECU is there.
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
   for (int i = 0; i < 3; i++) {
-    assert(beatNext(p, now, req));
+    assert(tickNext(tk, now, req));
     p.checkTimeout(now + 50);
     now += 60;
   }
-  assert(beatNext(p, now, req) && req.data[0] == 2);
+  assert(tickNext(tk, now, req) && req.data[0] == 2);
   const uint8_t busy[] = {3, 0x7F, 0x01, 0x21};
   p.onFrame(frameOf(0x7E8, busy, 4), now + 3);
   assert(p.checkAnswered());
@@ -634,19 +644,20 @@ static void testBusyConfirmsTheEcu() {
   assert(p.takeFellBack());
 }
 
-// The car lost with a multi-PID request in flight (one goes every cycle):
+// The car lost with a multi-PID request in flight (one goes every tick):
 // the next session's first reply, a support bitmap, is taken as such, not
 // judged against the old request.
 static void testNewSessionWithARequestInFlight() {
   ObdPoller<5> p(kFive, kBundled);
+  Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
   CanFrame req;
-  assert(beatNext(p, now, req) && req.data[0] > 2);  // in flight, never answered
+  assert(tickNext(tk, now, req) && req.data[0] > 2);  // in flight, never answered
   now += 3000;
   startBundled(p, now);
   assert(p.bundleStats().failures == 0);
-  assert(beatNext(p, now, req) && req.data[0] > 2);  // multi-PID straight away
+  assert(tickNext(tk, now, req) && req.data[0] > 2);  // multi-PID straight away
   CanFrame f[4];
   deliver(p, f, answer(req, f), now + 5);
   assert(p.bundleStats().replies == 1 && p.bundleStats().failures == 0);
@@ -654,20 +665,21 @@ static void testNewSessionWithARequestInFlight() {
 
 static void testOnePidOnly() {
   // kObdMaxPidsPerRequest = 1.
-  const PollerConfig one = {50, 9, 3, 5000, 3, 20, 1, 3};
+  const PollerConfig one = {50, 9, 3, 5000, 3, 1, 3};
   ObdPoller<5> p(kFive, one);
+  Ticked<5> tk(p, 1);
   p.start(0x7E0, kSupport | 1u, 1000);
   CanFrame req;
-  assert(beatNext(p, 1000, req));
+  assert(tickNext(tk, 1000, req));
   p.onFrame(bitmapReply(0x20, kSupport20), 1005);
-  for (uint32_t now = 1010; now < 1200; now += 10) {
-    if (!p.next(now, req)) continue;
+  for (uint32_t now = 1020; now < 1400; now += 20) {
+    if (!tickNext(tk, now, req)) continue;
     assert(req.data[0] == 2);
     CanFrame f[4];
     deliver(p, f, answer(req, f), now + 2);
   }
-  assert(p.channel(0).replies > 0 && p.channel(1).replies > 0);
-  assert(!p.bundleStats().active && !p.takeStartedBundling());
+  assert(tk.t.started() && p.channel(0).replies > 0 && p.channel(1).replies > 0);
+  assert(!p.bundleStats().active);
 }
 
 int main() {
@@ -681,8 +693,6 @@ int main() {
   testLeftOut();
   testFallBack();
   testBusyIsNotAFailure();
-  testLateCycles();
-  testFullRequestCarriesOver();
   testNothingAfterFlowControl();
   testMixedFailuresEngineStopped();
   testLostPartWayIsATimeout();

@@ -220,6 +220,24 @@ static void testMemberJobsDispatchToTheRightMember() {
   assert(o.a == 3 && o.b == 2);
 }
 
+// A period known only at run time (the frames' rate, from the bound vehicle
+// profile), set before the scheduler starts; zero is ignored.
+static void testMemberJobsSetPeriod() {
+  reset();
+  Owner o;
+  MemberJobs<Owner, 2> jobs(&o, kGoodSpecs);
+  jobs.setPeriod(1, 2000);
+  jobs.setPeriod(0, 0);
+  jobs.setPeriod(5, 100);  // no such job
+  assert(jobs.table()[0].periodUs == 1000 && jobs.table()[1].periodUs == 2000);
+  Scheduler<2, FakeClock> s(jobs.table());
+  s.start();
+  s.tick();
+  FakeClock::now += 2000;
+  s.tick();
+  assert(o.a == 2 && o.b == 2);
+}
+
 int main() {
   testFixedRateNoDrift();
   testNotRunEarly();
@@ -231,6 +249,7 @@ int main() {
   testDisabledJobIgnoredForDeadline();
   testReenableRestartsGridWithoutSkips();
   testMemberJobsDispatchToTheRightMember();
+  testMemberJobsSetPeriod();
   puts("scheduler: all tests passed");
   return 0;
 }

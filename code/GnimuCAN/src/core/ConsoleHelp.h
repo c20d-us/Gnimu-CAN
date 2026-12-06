@@ -20,9 +20,10 @@ inline size_t formatConsoleHelp(char* buf, size_t cap, uint32_t maxCount) {
   const int n = snprintf(buf, cap,
                          "Commands, each ended by Enter:\n"
                          "  D report, E event log (E n: the last n), V version, P protocol\n"
+                         "  PROFILE: the vehicle profile, its binding and this car's VIN\n"
                          "  A number 0-%lu: that many status lines, one a second; 0 stops\n"
                          "  USB only: C clear counters, L status on/off (up to %lu lines),\n"
-                         "  R restart\n",
+                         "  R restart, PROFILE <name> bind to this car (obd2: unbind)\n",
                          m, m);
   if (n < 0 || cap == 0) return 0;
   return static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1;

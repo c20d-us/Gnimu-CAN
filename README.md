@@ -14,10 +14,10 @@
 
 Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data from a car's CAN bus and streams it over BLE (Bluetooth Low Energy) at a fixed rate, for telemetry apps to record alongside GNSS and IMU data. It's a companion to [Gnimu](https://github.com/c20d-us/Gnimu), and its first target app is [AutoX Data Logger](https://autoxdrivermod.com), which reads it as a custom BLE sensor.
 
-The first version is vehicle-agnostic: it polls standard Mode 0x01 OBD-II PIDs over the OBD-II port and should work on most cars from 2008 on. Vehicle-specific variants will come later. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol); what it fills and how to set up AutoXDL are in [docs/ble-protocol.md](docs/ble-protocol.md).
+It polls standard Mode 0x01 OBD-II PIDs over the OBD-II port, which should work on most cars from 2008 on; a car with a vehicle profile bound to its VIN (so far `bmw-f87`, for the BMW M2) also gets manufacturer-specific UDS 0x22 identifiers, at a higher rate. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol); what it fills and how to set up AutoXDL are in [docs/ble-protocol.md](docs/ble-protocol.md).
 
 > [!NOTE]
-> **Pre-release (v0.1.0).** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 0x01 PIDs (several per request), and streams the reported values with the supply voltage in Gnimu protocol frames over BLE. It has been tested on two cars, a 2018 BMW M2 and a 2024 Hyundai Santa Cruz ([car-test.md](docs/car-test.md)). The [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol) it sends is still in progress, so the BLE interface may change before 1.0, and anything here may change between releases.
+> **Pre-release (v0.1.0).** The firmware finds the car's CAN bit rate (or reaches a gatewayed port with a probe), discovers the vehicle's ECUs, polls the defined Mode 0x01 PIDs (several per request) and, with a bound profile, UDS 0x22 identifiers, and streams the reported values with the supply voltage in Gnimu protocol frames over BLE. It has been tested on two cars, a 2018 BMW M2 and a 2024 Hyundai Santa Cruz ([car-test.md](docs/car-test.md)). The [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol) it sends is still in progress, so the BLE interface may change before 1.0, and anything here may change between releases.
 
 > [!WARNING]
 > **This device connects to your car's diagnostic port and transmits on its CAN bus.** It's a personal project, not a product: it hasn't been tested on any cars other than the author's, and it comes with no warranty. If you build or use it, you do so entirely at your own risk. Read [Use at your own risk](#use-at-your-own-risk) first.
@@ -56,9 +56,13 @@ scripts/build.sh
 scripts/flash.sh --monitor
 ```
 
-To build a release, check out its tag first (`git checkout v0.1.0`). `build.sh` stamps the version (the latest tag without its `v`, such as `0.1.0`; after it, the commits since and the commit, as in `0.1.0-3-gabc1234`; and `-dirty` on the end when built with uncommitted changes), git revision and build time into the firmware, and fails on any compiler warning in the project's own code. `flash.sh` uploads what was last built (add `--build` to build first) and finds the XIAO by its USB ID; with more than one plugged in, pass `--port /dev/cu.usbmodemXXXX`. With a USB-C host, connect USB before powering the board from 12V, or it won't show up (see [Bench rig](docs/architecture.md#bench-rig)).
+To build a release, check out its tag first (`git checkout v0.1.0`). `build.sh` stamps the version (from the latest tag, as in `0.1.0-3-gabc1234-dirty`), git revision and build time into the firmware, and fails on any compiler warning in the project's own code. `flash.sh` uploads what was last built (add `--build` to build first) and finds the XIAO by its USB ID; with more than one plugged in, pass `--port /dev/cu.usbmodemXXXX`.
 
-The host tests cover the hardware-independent logic in `code/GnimuCAN/src/core`:
+Every [vehicle profile](docs/architecture.md#vehicle-profiles) is in every build: `obd2` for any car, and `bmw-f87`, which reads RPM, pedal, throttle and boost from the M2's DME over UDS 0x22, where they refresh far faster than over OBD-II, and adds gear and oil pressure. The device runs `obd2` until a profile is bound to the car: plug in, wait until it's polling, then type `PROFILE bmw-f87` on the USB console. That saves the profile with the car's VIN and restarts; from then on the device runs it in that car and `obd2` in any other. `PROFILE` alone shows the binding, and `PROFILE obd2` clears it.
+
+With a USB-C host, connect USB before powering the board from 12V, or it won't show up (see [Bench rig](docs/architecture.md#bench-rig)).
+
+The host tests cover the hardware-independent logic in `code/GnimuCAN/src/core`, and run discovery and polling (`src/app/VehicleLink.h`) against modelled cars, the M2, the Santa Cruz and some awkward ones, with every vehicle profile bound to each:
 
 ```bash
 tests/run.sh
@@ -71,19 +75,23 @@ code/GnimuCAN/          The firmware sketch
   GnimuCAN.ino          Open this in the Arduino IDE
   Config.h              The settings you might change
   src/
-    core/               Logic with no hardware: scheduler, states, supply monitor, OBD-II codec and poller, report text (host-tested)
+    core/               Logic with no hardware: scheduler, states, supply monitor, OBD-II and UDS codecs and pollers, report text (host-tested)
     platform/           The board: clock, watchdog, reset reason, CAN controller, LED, supply ADC, console port
     peripherals/        BLE (the Gnimu service on NimBLE)
     protocol/           The Gnimu protocol frame encoder, copied from Gnimu-protocol
-    app/                The job table, states, boot log, console and diagnostics
+    app/                The job table, states, boot log, console and diagnostics; VehicleLink: discovery and polling (host-tested)
+    vehicles/           Vehicle profiles: obd2, bmw-f87
 docs/
   architecture.md       Firmware design
   assembly.md           Building the 12V device into its project box
   ble-protocol.md       BLE identity, frame fields and AutoXDL setup
-  car-test.md           Checklist for the first car test
+  car-test.md           Checklist and results of the car tests
+  polling-proposal.md   The plan for one poll schedule and vehicle profiles
+  refresh-test.md       How often the M2's DME refreshes its values
+  uds-probe-test.md     Probing the M2's DME for UDS 0x22 identifiers
 images/assembly/        Assembly photos (full size and thumbs/)
 scripts/                setup.sh, build.sh, flash.sh, and tool.sh for the diagnostic sketches
-tests/                  Host tests for src/core
+tests/                  Host tests for src/core, and the fake car and car models
 tools/                  Standalone diagnostic sketches
 ```
 

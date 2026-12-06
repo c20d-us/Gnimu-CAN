@@ -6,8 +6,11 @@
 # Usage: scripts/build.sh
 #
 # Builds the firmware for the XIAO ESP32C6 into build/gnimucan, stamped with
-# the version, git revision and build time that the boot log, V and Device info
-# report.
+# the version, git revision and build time that the boot log, V and Device
+# info report.
+#
+# Every vehicle profile is in every build (code/GnimuCAN/src/vehicles); the
+# device runs the one bound to the car with the PROFILE console command.
 #
 # Fails on any compiler warning in the project's own sources (code/GnimuCAN).
 # Warnings from the core and its libraries are shown but don't fail: they

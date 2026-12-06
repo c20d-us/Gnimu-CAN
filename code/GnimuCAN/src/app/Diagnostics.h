@@ -14,6 +14,8 @@
 #include "../core/SupplyMonitor.h"
 #include "../core/TextOut.h"
 #include "../peripherals/ble/BlePeripheral.h"
+#include "../core/Vin.h"
+#include "../vehicles/Profiles.h"
 #include "Console.h"
 
 namespace gnimu {
@@ -28,7 +30,7 @@ class Diagnostics {
   Diagnostics(Console& console, const Job* jobs, const JobStats* stats, size_t jobCount,
               const uint32_t& loops, const RunStateMachine& machine, const SupplyMonitor& supply,
               const CanSummary& can, const ObdSummary& obd, const BlePeripheral& ble,
-              const char* deviceId, const ResetRecord& reset)
+              const char* deviceId, const ResetRecord& reset, const ProfileBinding& binding)
       : console_(console),
         jobs_(jobs),
         stats_(stats),
@@ -40,7 +42,8 @@ class Diagnostics {
         obd_(obd),
         ble_(ble),
         deviceId_(deviceId),
-        reset_(reset) {}
+        reset_(reset),
+        binding_(binding) {}
 
   // One poll's result: Report, Version, ToggleStatus and a count act here;
   // Clear re-baselines the status line's rate tracker.
@@ -51,7 +54,8 @@ class Diagnostics {
   size_t tick(uint64_t nowUs, char* bleLine, size_t bleCap);
   // A BLE client's count: that many status lines, once a second.
   void armBleStatus(uint32_t count);
-  // A report-only command's reply text for a BLE client (D, V, P, E).
+  // A report-only command's reply text for a BLE client (D, V, P, E,
+  // PROFILE).
   // Truncated, never overrun; returns the length.
   size_t formatBleReply(const ConsoleCommand& cmd, char* buf, size_t cap);
 
@@ -67,6 +71,14 @@ class Diagnostics {
   // docs/frame.md). Truncated, never overrun; return the length.
   size_t formatSchema(char* buf, size_t cap) const;
   size_t formatDeviceInfo(char* buf, size_t cap) const;
+
+  // The PROFILE command: the binding, the profile this session runs and why,
+  // and every profile there is.
+  size_t formatProfile(char* buf, size_t cap) const;
+  void printProfile();
+  // The profile bound (obd2 when none is, or the one saved isn't in this
+  // build): what Device info, the schema and V describe.
+  const vehicle::Profile& boundProfile() const;
 
  private:
   void armStatus(uint32_t count);
@@ -89,6 +101,7 @@ class Diagnostics {
   const BlePeripheral& ble_;
   const char* deviceId_;
   const ResetRecord& reset_;
+  const ProfileBinding& binding_;
 
   RateTracker frameRate_;  // status line: frames sent/s
   RateTracker channelRate_[kMaxObdChannels];  // status line: replies/s per channel

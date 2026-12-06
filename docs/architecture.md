@@ -1,10 +1,10 @@
 # Architecture
 
-This page describes how the Gnimu-CAN firmware is put together. Everything here is built and bench-tested except [vehicle profiles](#vehicle-profiles), which are still design. The [open questions](#open-questions) at the end still need answers.
+This page describes how the Gnimu-CAN firmware is put together. Everything here is built, bench-tested and run in a car: the Santa Cruz on `obd2`, the M2 on `bmw-f87`. The [open questions](#open-questions) at the end still need answers.
 
 Gnimu-CAN reads vehicle data from CAN, either directly or via OBD-II PIDs, and streams it over BLE to a third-party app as a custom BLE sensor. It follows the shape of the [Gnimu](https://github.com/c20d-us/Gnimu) firmware: the same layers, fixed-rate scheduler, run-state machine, boot log, console and diagnostics.
 
-The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (40 Hz by default) no matter how fast or slow the car answers.
+The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (20 Hz on `obd2`, 25 Hz on `bmw-f87`) no matter how fast or slow the car answers.
 
 ---
 
@@ -64,11 +64,12 @@ The same layers as Gnimu, plus `protocol/`, under `code/GnimuCAN/src/`, with the
 
 | Layer | What's in it |
 |---|---|
-| `core/` | Plain C++, host-tested: the scheduler, the run-state machine, the supply monitor, the bus search (listen windows, silence for gateway probes, starting over on a quiet bus), OBD discovery (every reply in P2, choosing the ECU, asking again), the gateway probe policy and probe sequence, the OBD-II request/reply codec, the Mode 0x01 decoders, the poller, vehicle activity, the LED patterns, the report and status-line formatters, the event log, the BLE Console reply, and the BLE JSON documents. |
+| `core/` | Plain C++, host-tested: the scheduler, the run-state machine, the supply monitor, the bus search (listen windows, silence for gateway probes, starting over on a quiet bus), OBD discovery (every reply in P2, choosing the ECU, asking again), the gateway probe policy and probe sequence, the OBD-II request/reply codec, the Mode 0x01 decoders, the poller, the UDS 0x22 codec and DID poller, vehicle activity, the LED patterns, the report and status-line formatters, the event log, the BLE Console reply, and the BLE JSON documents. |
 | `platform/` | The board: clock, watchdog, reset reason, hardware ID, the TWAI controller and silent pin (`CanPort`), the supply ADC, the LED, the console port. ESP32-C6 only for now, but kept behind headers so `core/` stays testable. |
 | `peripherals/` | The BLE transport: the Gnimu service on NimBLE, through the Arduino BLE library. |
 | `protocol/` | The Gnimu protocol frame encoder and layout, the protocol repo's C++ reference, copied in. |
-| `app/` | The job table, the state handling, CAN bring-up and polling, the console, the diagnostics. |
+| `app/` | The job table, the state handling, CAN bring-up, the console, the diagnostics, and `VehicleLink`: discovery and the two pollers with their log lines, behind a two-call port (send a frame, log a line), so the host tests run it against car models. `App` keeps the bus search, the gateway probe, the run state and the controller. |
+| `vehicles/` | The [vehicle profiles](#vehicle-profiles): `Profile.h`, the profile object and its checks; one header per profile; `Profiles.h`, every profile, all in every build. |
 
 These Gnimu pieces carried over nearly unchanged, copied, not shared: `Scheduler`, `ConsoleEntry`, `Report`, `TextOut`, `StatusLine`, `DeviceId`, `BuildInfo`, `ResetReason`, `RateTracker`, `StatusLed`, and the build script's warnings-as-errors check.
 
@@ -77,42 +78,40 @@ These Gnimu pieces carried over nearly unchanged, copied, not shared: `Scheduler
 ## Data flow
 
 ```
-CAN bus ──► can job ──────► OBD poller ──────────► emit job (the beat) ───► BLE notify
+CAN bus ──► can job ──────► OBD poller ──────────► emit job (frameMs) ────► BLE notify
             (drain RX,       (one request in         (Gnimu protocol frame)
              send requests)   flight; latest reply,
                               its time and counts)
 supply ADC ──► power job ──────────────────────────►┘
 ```
 
-One clock paces both, the [cycle](#the-cycle):
+Two clocks, one each ([The rates](#the-rates)):
 
-- The **beat** (the `emit` job) runs every cycle. It sends one packet with the latest values, if a client is subscribed, then lets the poller's next multi-PID request go. It never waits on the bus.
+- The **frames** (the `emit` job) go at the bound vehicle profile's rate, `frameMs`. Each is one packet with every field's latest value, if a client is subscribed. Nothing about polling moves them.
+- The **tick** (the `poll` job) runs every `tickMs` of the bound vehicle profile, and plans that tick's requests on the one poll schedule, Mode 0x01 and the profile's 0x22 together, for the `can` job to send. Neither job waits on the bus.
 - The **poller** runs whenever an ECU answers, whether or not an app is connected, so the latest values are already there when one subscribes. Replies are stored as they arrive.
 - The frame's valid mask says which fields hold a value. The poller also keeps each channel's request, reply and timeout counts for console diagnostics.
 
-### The cycle
+### The rates
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) That rate is the poll cycle: one setting, `kCycleMs` in `Config.h`, 25 ms by default, paces both the frames and the multi-PID requests. 25 ms is 40 frames a second.
+Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) Frames and requests each have their own clock (build step 4 of the [plan](polling-proposal.md)):
 
-On each beat (the `emit` job, every `kCycleMs`), in this order:
+- **Frames:** every `frameMs` of the bound [vehicle profile](#vehicle-profiles) (the `emit` job): 50 ms (20 Hz) for `obd2`, 40 ms (25 Hz) for `bmw-f87`. It's the bound profile's from boot, in any car, since the schema and Device info, read when an app connects, give it. Each frame has every field's latest value, valid while fresh. The header's device time is when it was sent.
+- **Requests:** the tick, every `tickMs` of the bound profile (the `poll` job): 50 ms for `obd2`, 40 ms for `bmw-f87`, the same as their frames. Like `frameMs`, it's the bound profile's from boot, so a car that falls back to `obd2` under a `bmw-f87` binding is polled on a 40 ms tick (build step 6 of the [plan](polling-proposal.md)). Each tick plans the requests for the channels whose turn it is, Mode 0x01 PIDs and 0x22 DIDs alike ([Polling](#polling)), and the `can` job sends them one at a time, each within a millisecond of the last reply, at most `maxRequestsPerTick(tickMs)` a tick, `kMaxObdRequestsPerSec` over the tick (5 on 50 ms, 4 on 40 ms; build step 5 of the [plan](polling-proposal.md)).
 
-1. A frame goes, if a client is subscribed, with each field's latest value.
-2. The poller marks the channels whose turn it is, and the `can` job sends that request on its next run, within a millisecond.
+The two run side by side, not in step. So a frame no longer carries exactly one new sample of each fast channel: a value's age in a frame ranges from about 0 to one of its periods, plus its reply time. On a car that refreshes its values more slowly than the tick (the M2 refreshes Mode 0x01 at 5 Hz), that's invisible; on one that refreshes faster, now and then a frame repeats a value or one is never sent. Frames don't carry their values' age (decided 2026-12-04).
 
-So each frame carries the reply to the request the beat before started. Every frame has exactly one new sample of each channel polled every cycle (RPM, throttle and pedal by default), all from the same reply, and all the same age in every frame: the cycle minus the reply time, a few milliseconds. No sample is skipped or sent twice, as happens when frames and polling run on separate clocks that drift against each other.
+- **A reply slower than a tick.** The frames go on regardless. A tick that comes before the last one's requests have all gone counts as late, and drops them (`late` and `dropped requests` in the D report); each channel in them skips a turn (`skipped turns`), and is carried into the next tick's requests, so an ECU slower than the tick halves the rates but starves no channel. The tick itself never moves.
+- **One PID per request, and waiting for the vehicle.** The frames keep coming at the same rate; the fast channels are sampled one after another.
 
-- **A reply slower than a cycle.** The beat still sends its frame, with the values it has, and counts a late cycle (`late cycles` in the D report). The request goes as soon as the reply is in. The beat itself never moves, so frames never bunch up or wait.
-- **One PID per request, and waiting for the vehicle.** The beat keeps the frames coming at the same rate. One PID per request, the fast channels are sampled one after another, so they aren't aligned in a frame; nothing could align them.
-- **The header's device time** is when the beat sent the frame.
+What limits the rates:
 
-What limits the rate:
+- **A tick's requests have to fit in it.** Replies of two CAN frames take about 19 ms on the Santa Cruz, and up to 26 ms; the M2 answers in about 10 ms. The busiest tick is 1 request on `obd2` and 4 on `bmw-f87`; in the M2 model about 1.4% of its ticks are late, and in the M2 itself none were (2026-12-05).
+- **The BLE connection.** One 140-byte frame is one notification. The phone checks for them every 15–30 ms and takes several per check. At 30 Hz no frame failed to send in any car run. A profile's `frameMs` is 20 ms (50 Hz) at the shortest.
 
-- **A reply has to fit in a cycle.** Replies of two CAN frames take about 19 ms on the Santa Cruz, and up to 26 ms. 25 ms leaves a margin; 20 ms, the shortest cycle allowed (50 Hz), would make some replies miss their beat and reach the app a frame late.
-- **The BLE connection.** One 140-byte frame is one notification. The phone checks for them every 15–30 ms and takes several per check. At 30 Hz no frame failed to send in any car run. If frames fail at 40 Hz, a longer cycle lowers the rate, and every channel's rate with it.
+How old a value is when the app records it: its age in the frame (above), the wait for the phone's next BLE check (15–30 ms), and the app's alignment to its GNSS. Running above the GNSS rate means every GNSS interval gets a new frame: the device's clock and the GNSS receiver's aren't synchronised, and at the same nominal rate they would drift past each other, now and then leaving an interval with no new frame.
 
-How old a value is when the app records it: the poll age (a few milliseconds for the every-cycle channels, up to a period for slower ones), the wait for the phone's next BLE check (15–30 ms), and the app's alignment to its GNSS. Running above the GNSS rate means every GNSS interval gets a new frame: the device's clock and the GNSS receiver's aren't synchronised, and at the same nominal rate they would drift past each other, now and then leaving an interval with no new frame.
-
-The beat keeps its rate fixed whatever happens upstream. That's the consistency goal.
+The frames keep their rate fixed whatever happens upstream. That's the consistency goal.
 
 ---
 
@@ -125,11 +124,11 @@ The beat keeps its rate fixed whatever happens upstream. That's the consistency 
 3. **Bit-rate check.** The firmware listens for traffic at 500 kbit/s, then 250 kbit/s, in windows of up to 2 s alternating between the two. The first clean frame at the rate it's listening at confirms that rate, so a live bus is found within milliseconds. Bus errors mean traffic at the other rate, so it switches early, after 200 ms. This step only listens and never transmits.
 4. **Go active.** It restarts TWAI in normal mode at the confirmed rate and drives `CAN_SILENT` low.
 5. **ECU discovery.** It sends Mode 0x01 PID `0x00` to the functional address `0x7DF` and, as ISO 15765-4 (4.2.2) specifies for a scan tool, collects **every** reply from `0x7E8`–`0x7EF` that arrives within P2 (50 ms). Most cars have more than one ECU that answers, typically the engine on `0x7E8` and the transmission on `0x7E9`, and which answers first varies, so taking only the first reply could pick an ECU with nothing to poll. Each reply is that ECU's support bitmap for PIDs `0x01`–`0x20`.
-6. **Choosing the ECU.** The way python-OBD finds the engine: the ECU on `0x7E8` (ISO 15765-4 recommends `0x7E0`/`0x7E8` for the engine) if it supports RPM or throttle; otherwise the ECU supporting RPM, then throttle, with the most PIDs supported in all. From then on, requests go to that ECU's physical address (response ID − 8, usually `0x7E0`), so only it answers. Any polled channel it doesn't list is dropped, and the log says so. v1's channels are all in the first bitmap's range; reading the later bitmaps (`0x20`, `0x40`, ...) comes with channels that need them. The fake ECU's `SECOND` mode puts a transmission ECU ahead of the engine on the bench.
+6. **Choosing the ECU.** The way python-OBD finds the engine: the ECU on `0x7E8` (ISO 15765-4 recommends `0x7E0`/`0x7E8` for the engine) if it supports any polled PID; otherwise, going down the polled PIDs in table order, the ECU supporting the first one, with the most PIDs supported in all. From then on, requests go to that ECU's physical address (response ID − 8, usually `0x7E0`), so only it answers. Polling then reads that ECU's later bitmaps (`0x20`, `0x40`, ...) for as long as each says the next exists. Any polled channel it doesn't list is dropped, and the log says so. The fake ECU's `SECOND` mode puts a transmission ECU ahead of the engine on the bench.
 
 Discovery is OBD-only (`core/ObdDiscovery.h`). The bus search (`core/BusSearch.h`) only finds the bus, says when it's silent enough for a probe, and notices when it goes quiet; it knows nothing of ECUs. A future CAN tap build, which only listens and decodes broadcast frames, would share the bus search and leave out discovery, probes, polling and every transmit path.
 
-If no ECU answers discovery, or none that answers supports RPM or throttle, the device goes back to listening and asks again every 5 s, for as long as the bus has traffic. Plugging the device in or opening the door wakes many cars' buses well before the engine runs, and a car that has just switched off may keep chattering (the M2's does), so a start is found within about 5 s of the ECU answering, whenever it comes. A bus that chatters without ever answering OBD (modules awake in a parked car, or a car that answers only on 29-bit IDs) sees a request every 5 s for as long as the device is on; when it falls silent, the probe takes over.
+If no ECU answers discovery, or none that answers supports a polled PID, the device goes back to listening and asks again every 5 s, for as long as the bus has traffic. Plugging the device in or opening the door wakes many cars' buses well before the engine runs, and a car that has just switched off may keep chattering (the M2's does), so a start is found within about 5 s of the ECU answering, whenever it comes. A bus that chatters without ever answering OBD (modules awake in a parked car, or a car that answers only on 29-bit IDs) sees a request every 5 s for as long as the device is on; when it falls silent, the probe takes over.
 
 When ECUs answer but none supports a polled PID, the device logs which answered, shows it in the D report (`OBD: answered: 0x7E9 - none supports the polled PIDs, asking again later`), and stays in WaitingForVehicle, asking again on that backoff rather than polling. Polling would find nothing to ask for, declare the vehicle lost after 2 s and rediscover it, over and over.
 
@@ -150,44 +149,44 @@ Neither the probe nor discovery waits inside a job. Each sends its request and r
 ### Polling
 
 - **One request in flight.** The poller sends a request and waits for its reply or for the 50 ms timeout (the ISO 15765-4 P2 limit) before sending the next. It never blocks: the `can` job runs every millisecond, takes any reply, and sends the next request when it's due, up to the request cap below.
-- **Several PIDs per request, on a fixed schedule.** SAE J1979 lets one Mode 0x01 request over CAN ask for up to six PIDs, and a round trip costs about the same whether it carries one or six. Once every channel's support is known and the ECU has answered, the poller sends one request each beat (every `kCycleMs`, 25 ms; see [The cycle](#the-cycle)). Each channel is in every *n*th request, *n* being its value in `kObdPolls`: RPM, throttle and pedal in every one, a 100 ms channel in every fourth. When polling starts, a builder (`core/ObdSchedule.h`) gives each channel a starting cycle, fastest cadence first, each taking the cycles least loaded so far, so the slower channels spread out instead of piling into one request. The same table always gives the same schedule, and the log lists it once per session: which channels go how often, and the most PIDs one request carries (4 with the default table). Rates are exact while the car answers within a cycle. A channel due when a request is already full (more than `kObdMaxPidsPerRequest`) goes in the next one, ahead of that cycle's own.
+- **One schedule, several PIDs per request.** SAE J1979 lets one Mode 0x01 request over CAN ask for up to six PIDs, and a round trip costs about the same whether it carries one or six. Once every channel's support is known and the ECU has answered, polling runs on one schedule, a tick every `tickMs` of the bound profile (see [The rates](#the-rates)), with Mode 0x01 PIDs and a profile's 0x22 DIDs alike on it. Each channel is due every *n*th tick, *n* being its `every` (in `kObdPolls` for a PID, in the profile for a DID). When the schedule starts, each channel is given the starting tick that keeps the busiest tick's requests fewest (`core/PollSchedule.h`). A tick's PIDs go in one request (another past `kObdMaxPidsPerRequest`), its DIDs as many to a request as the profile's ECU takes, slowest channel first, so a slow channel is never the one a full tick drops (`core/PollTicks.h`). The log lists the schedule once per session. The build checks each profile's busiest tick against the request cap's share of its tick, and refuses a schedule that doesn't repeat within 1,000 ticks, which it couldn't check. Every channel is due at the first tick, so the first values come at once, and rates are exact while the car answers within a tick.
 - **Replies of several frames.** A reply to several PIDs is 0x41, then each PID the ECU supports followed by its data, in any order. Past seven bytes it spans several CAN frames (ISO 15765-2): a first frame, then consecutive frames once the device sends flow control. The flow control goes to the ECU's physical address, as ISO 15765-4 requires, even when requests go to everyone, and asks for the rest with no gaps and no further flow control. The `can` job sends it within about a millisecond of the first frame. The reply is split strictly against what was asked: each PID must be one asked for and not repeated, and the data lengths (each PID's length from SAE J1979, in `core/Obd2Pids.h`) must add up exactly. A frame out of sequence, or anything that doesn't split exactly, loses the whole reply, so a malformed reply can never put a wrong value in a channel.
 - **A PID left out of a reply.** An ECU leaves out a PID it can't answer. That counts as a timeout for that channel only, and after 3 in a row the D report marks it `NOT ANSWERING`. It keeps its turns: leaving it in a request costs a byte, not a round trip.
 - **Flow control a gateway drops.** A gateway might drop flow control sent to the ECU's physical address. The ECU's first frame then arrives and nothing follows, which the poller tells apart from a reply that never comes: it counts against multi-PID polling straight away, with the reason `nothing after flow control`. The M2's gateway, which passes only functional requests, does pass flow control to `0x7E0`.
-- **Falling back to one PID per request.** A multi-PID request that times out, a reply that doesn't parse, or "not supported" to the request counts against multi-PID polling, not against its channels; a good reply starts the count over. After 3 in a row, the poller asks for one PID per request for the rest of the session, and logs why; the D report says so too. Each session, from the car being found to it being lost, starts with multi-PID requests again: a car that really can't take them costs about 4 requests at each start, and a fall back that happened as the car shut down lasts only until it's found gone. Three failures alone don't prove anything, since a car switching off goes quiet the same way, perhaps part-way through a reply, and the Santa Cruz's ECU stops answering multi-PID requests a couple of seconds before single ones as it shuts down. So after three failures in a row, of whatever kind, the poller first asks for RPM alone. Unanswered, the car has gone quiet: multi-PID polling carries on, and the vehicle-lost rule below takes over. Answered (even "busy") with the engine running (400 rpm or more, the [vehicle activity](#vehicle-activity) threshold), the ECU is there and doesn't take multi-PID requests, so it falls back, and the log gives the last failure as the reason. Answered with the engine stopped, the car is most likely shutting down: multi-PID polling carries on, the count started over, and the log says so (`multi-PID requests failed with the engine stopped (0 rpm) - keeping them`). The cost: a car that can't take multi-PID requests, with the ignition on and the engine off, keeps trying them, and its values go stale until the engine starts. With no RPM channel in the table, an answer alone decides. A car that can't take several PIDs per request, or a gateway that drops flow control, ends up there by itself. `kObdMaxPidsPerRequest = 1` in `Config.h` asks for one PID per request from the start.
-- **A request cap.** Whatever the channel periods add up to, requests go no faster than `kMaxObdRequestsPerSec` (100 a second, in `Config.h`), so the car's diagnostic bus never sees more.
+- **Falling back to one PID per request.** A multi-PID request that times out, a reply that doesn't parse, or "not supported" to the request counts against multi-PID polling, not against its channels; a good reply starts the count over. A car switching off fails the same way (the Santa Cruz stops answering multi-PID requests a couple of seconds before single ones), so after 3 failures in a row the poller asks for RPM alone. No answer: the car has gone quiet, and the vehicle-lost rule below takes over. An answer with the engine running (400 rpm or more): the ECU doesn't take multi-PID requests, so the poller asks for one PID per request for the rest of the session, and the log and D report say why. An answer with the engine stopped: most likely a shutdown, so it keeps multi-PID requests and logs `multi-PID requests failed with the engine stopped (0 rpm) - keeping them`. Each session starts with multi-PID requests again. `kObdMaxPidsPerRequest = 1` in `Config.h` asks for one PID per request from the start.
+- **A request cap.** Whatever the channel periods add up to, requests go no faster than `kMaxObdRequestsPerSec` (100 a second, in `Config.h`), so the car's diagnostic bus never sees more: on the schedule, at most its share of a tick (`maxRequestsPerTick(tickMs)`, 5 on a 50 ms tick, 4 on 40 ms); before it, while the support bitmaps are read, at least 9 ms apart.
 - **Replies only from the polled ECU, exactly as asked.** A reply counts only if it comes from that ECU's response ID. Every reply, to one PID or several, a support bitmap included, goes through the same receiver and the same strict split: the PIDs asked for, each with exactly its SAE J1979 length. To one PID, anything else (a late reply to an earlier request, or one too short) is ignored, and the request waits on for its reply.
 - **Direct requests, or ask everyone.** Requests go to the chosen ECU's physical address (`0x7E0` for `0x7E8`). Some gateways pass only functional requests (`0x7DF`) from the OBD port ([car-test results](car-test.md)), so if the first 3 requests of a session all time out, polling asks everyone instead, still taking replies only from the chosen ECU. The switch is logged and remembered for the rest of the boot, and the D report shows `requests to 0x7DF, everyone`. Asking everyone means other ECUs that support a PID may answer too; those replies are ignored, and the request cap bounds the traffic.
 - **Negative responses.** To a single-PID request, "not supported" (`0x11`, `0x12`, `0x31`) drops the channel for the session. "Response pending" (`0x78`) restarts the wait. Anything else, such as "busy", settles the request without counting a timeout, and the channel is asked again on its next turn. To a multi-PID request, "not supported" is about the request, so it counts against multi-PID polling instead.
-- **Channels that stop answering.** One PID per request, after 3 timeouts in a row, a channel is asked only every 5 s, so it doesn't take the other channels' share of the ECU's replies. It returns to its own rate when it answers. The D report marks it `NOT ANSWERING`.
-- **A slow ECU.** One that answers later than the 50 ms timeout still gets polled: a late reply that arrives while the same PID is in flight is taken as its answer. A 60 ms ECU gives about 3 Hz per channel, with three requests in four timing out. ISO 15765-4 requires 50 ms, so this shouldn't happen on a real car; if one does answer slowly, a longer timeout (100 ms) would give it much more throughput.
+- **Channels that stop answering.** One PID per request, after 3 timeouts in a row, a channel is asked only every 5 s, on the schedule and before it, so it doesn't take the other channels' share of the ECU's replies. It returns to its own rate when it answers. The D report marks it `NOT ANSWERING`.
+- **A slow ECU.** One that answers later than the 50 ms timeout still gets polled: a late reply that arrives while the same PID is in flight is taken as its answer. Its channels get well under their rates, and the D report counts the timeouts and late ticks. ISO 15765-4 requires 50 ms, so this shouldn't happen on a real car.
 - **Reply times.** The D report gives each channel's average and longest time from request to reply. They're measured in `can` job steps, so they read to about a millisecond. In a multi-PID request every channel gets the request's reply time.
 - **Vehicle lost.** No reply from the ECU for 2 seconds: the device logs it, goes back to listening, and returns to WaitingForVehicle. If the port then falls silent, probes start again as soon as it has been silent at both rates.
-- **One PID per request, throughput is shared.** A car typically answers 20–60 single-PID requests per second, and every polled PID takes a share of that. Each channel's period is then a target, and the poller picks whichever channel is most overdue relative to its own. The default table asks for about 145 requests a second this way, more than the M2 answers (69), so each channel gets a share in proportion to its rate. The status line shows the rate each one actually gets.
+- **One PID per request, throughput is shared.** A car typically answers 20–60 single-PID requests per second, and every polled PID takes a share of that. Each channel's period is then a target: the default table asks for about 85 requests a second this way on `obd2`'s 50 ms tick, within the cap (100), but more than many cars answer. A tick's requests go slowest channel first, and one whose requests haven't all gone by the next tick drops the rest, carrying them into the next: the slower channels keep their rates and the fast ones (RPM, throttle, pedal) share what's left, and the D report counts the late ticks. After the fall back every PID is asked again at once. The status line shows the rate each one actually gets.
 - **Bus-off.** Not handled on its own: a controller that goes bus-off stops getting replies, so after 2 s the vehicle-lost path restarts it in listen-only mode.
 
 ### Channels
 
-Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and how often it's asked for, in cycles: 1 is every cycle, 4 every fourth, 0 turns it off. Changing `kCycleMs` scales every channel's rate with it, and the startup log gives each channel's period in milliseconds. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
+Which channels are polled, and how often, is the `kObdPolls` table in `Config.h`: one line per channel, naming the frame field it fills and how often it's asked for, in ticks: 1 is every tick, 2 every second, 0 turns it off. The table is tuned for `obd2`'s 50 ms tick; another profile's tick scales every channel's rate with it (on `bmw-f87`'s 40 ms, 1 s becomes 800 ms), and the startup log gives each channel's period in milliseconds. Order matters: discovery prefers the ECU supporting the first channels, and the status line shows the first four polled. Each channel already has its field in the [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), so adding one never changes the frame.
 
 How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not in the configuration: value = raw × scale + offset, from one data byte or two, minus a second PID's value for a difference such as boost. A field can also have a second-choice PID, asked for when the car's support bitmaps don't list its own but do list that one: some engines (the Santa Cruz's, for one) report coolant only as `0x67`. The D report and log then name the PID asked for (`PID 67 Coolant`). A host test checks the decoders against example replies, and `tests/check_obd_spec.py` checks their PIDs against the frame spec's Mode 0x01 PID column.
 
 | Channel | PID | Decode | Frame field | Default |
 |---|---|---|---|---|
-| RPM | `0x0C` | (256A + B) / 4 | Engine speed | Every cycle (25 ms) |
-| Throttle position | `0x11` | A × 100 / 255 % | Throttle position | Every cycle (25 ms) |
-| Accelerator pedal | `0x49` | A × 100 / 255 % | Accelerator pedal position | Every cycle (25 ms) |
-| Vehicle speed | `0x0D` | A km/h | Vehicle speed | 4 cycles (100 ms) |
-| Coolant temperature | `0x05`, else `0x67` | A − 40 °C; from `0x67`, B − 40 °C (A says which sensors exist) | Coolant temperature | 40 cycles (1 s) |
-| Intake air temperature | `0x0F` | A − 40 °C | Intake air temperature | 40 cycles (1 s) |
-| Oil temperature | `0x5C` | A − 40 °C | Oil temperature | 40 cycles (1 s) |
-| Charge air cooler temperature | `0x77` | B − 40 °C (A says which sensors exist) | Charge air cooler temperature | 40 cycles (1 s) |
-| Ambient air temperature | `0x46` | A − 40 °C | Ambient air temperature | 200 cycles (5 s) |
-| Fuel level | `0x2F` | A × 100 / 255 % | Fuel level | 200 cycles (5 s) |
-| Boost | `0x0B` minus `0x33` | manifold absolute pressure A kPa, minus barometric pressure A kPa | Boost | 4 cycles (100 ms) |
+| RPM | `0x0C` | (256A + B) / 4 | Engine speed | Every tick (50 ms) |
+| Throttle position | `0x11` | A × 100 / 255 % | Throttle position | Every tick (50 ms) |
+| Accelerator pedal | `0x49` | A × 100 / 255 % | Accelerator pedal position | Every tick (50 ms) |
+| Vehicle speed | `0x0D` | A km/h | Vehicle speed | 2 ticks (100 ms) |
+| Coolant temperature | `0x05`, else `0x67` | A − 40 °C; from `0x67`, B − 40 °C (A says which sensors exist) | Coolant temperature | 20 ticks (1 s) |
+| Intake air temperature | `0x0F` | A − 40 °C | Intake air temperature | 20 ticks (1 s) |
+| Oil temperature | `0x5C` | A − 40 °C | Oil temperature | 20 ticks (1 s) |
+| Charge air cooler temperature | `0x77` | B − 40 °C (A says which sensors exist) | Charge air cooler temperature | 20 ticks (1 s) |
+| Ambient air temperature | `0x46` | A − 40 °C | Ambient air temperature | 100 ticks (5 s) |
+| Fuel level | `0x2F` | A × 100 / 255 % | Fuel level | 100 ticks (5 s) |
+| Boost | `0x0B` minus `0x33` | manifold absolute pressure A kPa, minus barometric pressure A kPa | Boost | 2 ticks (100 ms) |
 | Supply voltage | ADC, divider × 11 | — | Supply voltage | Always, from the ADC, not the bus |
 
-**Boost** is the difference of two PIDs. Manifold absolute pressure (`0x0B`) is polled at boost's period, and barometric pressure (`0x33`) as a helper every 200 cycles (5 s, `kHelperEvery`), with no frame field of its own; it shows in the D report as `Barometric`. Boost is fresh only while both are, and reads negative under vacuum. `0x0B` tops out at 255 kPa absolute, about 1.5 bar of boost at sea level.
+**Boost** is the difference of two PIDs. Manifold absolute pressure (`0x0B`) is polled at boost's period, and barometric pressure (`0x33`) as a helper every 5 s (`kHelperPeriodMs`, in ticks `helperEvery(tickMs)`), with no frame field of its own; it shows in the D report as `Barometric`. Boost is fresh only while both are, and reads negative under vacuum. `0x0B` tops out at 255 kPa absolute, about 1.5 bar of boost at sea level.
 
 **Support.** The PID `0x00` reply covers PIDs `0x01`–`0x20`. Before polling, the poller reads every later support bitmap the ECU has (`0x20`, `0x40`, … `0xE0`), each only when the one before says it exists: they settle the channels above `0x20`, and show what else the car offers. That's at most seven requests, a few tens of milliseconds, at the start of each session. A channel the ECU doesn't list isn't polled, and the log says so once support is known. The log also gives the bitmaps themselves, once a boot, so it shows everything a car offers in Mode 0x01, not just the channels polled: each answering ECU's PID `0x00` bitmap from discovery, then the chosen ECU's later ones as the poller reads them, each in hex with the PIDs it lists (`OBD: 0x7E9 PIDs 01-20 (98180001): 01 04 05 0C 0D 20`). Only the chosen ECU's later bitmaps are read.
 
@@ -195,7 +194,7 @@ How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not i
 
 ### Vehicle profiles
 
-*Design, not built yet.* Everything vehicle-specific sits behind a **vehicle profile**, chosen at build time the way Gnimu chooses its hardware and protocol profiles. v1 has one profile, `obd2`. A profile supplies:
+Everything vehicle-specific sits behind a **vehicle profile**. Every profile is in every build; the device runs the one bound to the car it's in, and the generic `obd2` in any other (below, What's built). A profile supplies:
 
 - **How to reach the car:** bit rate, 11- or 29-bit IDs, request and response IDs, and the addressing scheme.
 - **How to ask for each channel:** the service and identifier (Mode 0x01 PID, or a manufacturer-specific identifier), and how to decode the reply.
@@ -203,20 +202,62 @@ How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not i
 
 The scheduler, poller, emitter, BLE packet, power handling, console and states don't change between profiles. A channel is a channel, wherever it came from.
 
-What a manufacturer-specific profile is likely to need, and v1 leaves room for:
+What a manufacturer-specific profile may need, and v1 leaves room for:
 
-- **UDS `0x22` ReadDataByIdentifier** requests to a specific ECU, instead of Mode 0x01. This is how most manufacturers expose data beyond the standard PIDs.
-- **ISO-TP multi-frame replies with flow control,** because manufacturer identifiers often return more than one frame of data.
-- **Extended addressing,** where the target ECU's address goes in the first data byte. BMW's diagnostic CAN works this way, so a BMW F-series profile (such as the F87 M2) would need it.
-- **Diagnostic sessions and tester-present keep-alives,** for identifiers that are only readable in an extended session.
+- **UDS `0x22` ReadDataByIdentifier** requests, instead of or alongside Mode 0x01. This is how most manufacturers expose data beyond the standard PIDs.
+- **ISO-TP multi-frame replies with flow control,** because a manufacturer identifier, or several in one request, often returns more than one frame of data.
+- **Extended addressing,** where the target ECU's address goes in the first data byte, and **diagnostic sessions with tester-present keep-alives.** Some cars need them; the M2 doesn't.
 
-The `obd2` profile also stays useful on those cars: Mode 0x01 PIDs answer on BMWs too, so the generic build works on the M2 before its own profile exists.
+**The M2 (F87, N55 DME), from the [UDS probe test](uds-probe-test.md#results-m2-2026-12-03) on 2026-12-03:**
+
+- **The DME answers 0x22 on the OBD functional address,** `0x7DF` → `0x7E8`, the same path Mode 0x01 uses: normal addressing, frames padded to 8 bytes, the default session. Flow control for a multi-frame reply goes to `0x7E0`. BMW's own `0x6F1` with extended addressing gets no reply through the OBD port, and neither do physical requests to `0x7E0`.
+- **About one request per 10 ms,** Mode 0x01 or 0x22, one identifier or several: four requests fit a 40 ms tick, now and then.
+- **At most 2 identifiers per 0x22 request** (Mode 0x01 takes up to 6 PIDs). Functional requests are single-frame only, so 0x2C dynamic identifiers, and 0x2A periodic ones with them, aren't available.
+- **Mode 0x01 and 0x22 mix freely,** one request at a time, with no cost for switching.
+- **All 21 candidate identifiers** from the [N55 list](https://thesecretingredient.neocities.org/bmw/dme/n55/) answer, with the list's widths and scaling. RPM, coolant and battery voltage check out, and two oil temperature identifiers agree; `4650`, listed as transmission temperature, only repeats coolant. Boost checked out on a drive (2026-12-05); throttle is still in question (below).
+
+So the M2 profile needs no new addressing scheme: it adds 0x22 requests of up to 2 identifiers, on the same schedule as Mode 0x01 (below).
+
+The `obd2` profile also stays useful on these cars: Mode 0x01 PIDs answer on the M2, so the generic build works there without its own profile.
+
+**What's built.** Two profiles, `obd2` and `bmw-f87`, each a `constexpr Profile` in a header in `src/vehicles/` (`Profile.h` defines it; `Profiles.h` lists them all). Every profile is in every build, and the device chooses at run time:
+
+- **The profile object.** A plain aggregate whose defaults are `obd2`; a profile names only the fields it changes (`{.name = "bmw-f87", .makers = ..., .ecu = ..., .dids = ...}`), so a setting added later gets a default and no profile changes. Facts go in profiles; behaviour stays in the shared code, which finds out what each car does at run time (asking everyone, second-choice PIDs, the multi-PID fall back, a DID asked for alone before it joins). A profile may hint, as `bmw-f87`'s ECU entry does by saying its DME answers only requests to everyone, but a hint is never the only way the code copes.
+- **What a profile says.** Its name; the **maker codes** (VIN positions 1–3) it may be bound to (`WBS`, `WBA` for `bmw-f87`; none for `obd2`, which is never bound); its **ECU entry** (a physical request ID, or 0 for the ECU Mode 0x01 polls; the functional hint; DIDs per request; addressing, of which only normal 11-bit is built); **changes to Mode 0x01** against `Config.h`'s `kObdPolls` (`remove`, `every`, `add`), so a profile never copies the table and improvements to it reach every profile; its 0x22 **DIDs**, each with the frame field it fills and its decoding (big-endian, signed or not, scale and offset; or a **value map** of raw values to values, such as reverse to −1; or a **function** where neither says it), and optionally a helper PID **subtracted** from it (barometric pressure, for gauge oil pressure), polled every 5 s while the DID is, and its period on the schedule, `every`, in ticks (1 by default).
+- **Checked when the firmware compiles** (`Profiles.h`), every profile: `obd2` first, with no makers or DIDs; names of lower-case letters, digits and hyphens, at most 15 characters, each once; maker codes of three characters; an ECU entry that's built; each Mode 0x01 change naming a field once, one in the table (remove, every) or not (add); each DID once, 1–4 bytes, its field once and not also polled over Mode 0x01, anything subtracted a helper PID; each DID's `every` 1 or more; 1–3 DIDs per request in the ECU entry; and (in `SystemConfig.h`) the busiest tick of its schedule, Mode 0x01 and 0x22 together, within `maxRequestsPerTick(tickMs)`, and a schedule that repeats within 1,000 ticks. The pollers are sized for the largest profile.
+- **The VIN.** Once discovery has chosen an ECU, `VehicleLink` asks for the VIN (Mode 0x09 PID 02) of everyone (`0x7DF`, which gateways pass), takes only the chosen ECU's reply, sends flow control to its physical ID, and waits 300 ms (`kVinReplyMs`) for it, asking again up to 3 times in all (`kVinAttempts`), so one lost reply doesn't cost a bound car its profile for the drive. The log gives it (`OBD: VIN WBS...`, or `OBD: no VIN from 0x7E8 (asked 3 times)`), and the D report has it with the session's profile.
+- **Choosing the session's profile** (`core/Vin.h`): the bound profile only on an exact VIN match; `obd2` otherwise: unbound, no VIN, or another car's (`Vehicle profile: obd2 (VIN differs, bound to bmw-f87)`). Each vehicle session chooses again, and the pollers take that profile's tables. A car that gives no VIN always runs `obd2`, since it can't be told from any other.
+- **Binding: the `PROFILE` command.** `PROFILE` alone shows the binding, and this car's VIN and profile. `PROFILE <name>` (USB only, since it changes the device) binds a profile to the car connected now: one must have been found and given a VIN, and the VIN's maker code must be one the profile lists (`PROFILE: bmw-f87 is for VINs starting WBS, WBA; this car's is 1G1... - not bound`). `PROFILE obd2` clears the binding. The binding is saved in flash (`platform/ProfileStore`, NVS), survives a flash, and the device restarts once it's saved, so Device info, the schema and polling all follow it from boot. The boot log says which (`Profile: bmw-f87, bound to VIN WBS...; obd2 in any other car`), as does `V`.
+- **What follows the binding, from boot:** Device info's `vehicle`, `pids` and `dids`, the `V` lines with its DIDs by period, and the schema's vehicle fill mask and the `P` table, which cover the bound profile and `obd2` together, since either may run.
+- **Reads only.** Every request the firmware can build goes through `core/ReadRequest.h`'s `readOnlyRequest<Service>`, whose service must be 0x01, 0x09, 0x21 or 0x22, checked when it compiles (`tests/run.sh` checks that a write doesn't).
+
+
+`bmw-f87` reads RPM (`4807`), pedal (`480B`), throttle (`4600`) and boost (`4205`) over 0x22 instead of Mode 0x01, which it no longer polls for them (build step 3 of the [plan](polling-proposal.md)): the DME refreshes them at 50–100 Hz there, against 5 Hz over Mode 0x01. With gear (`5881`) and oil pressure (`586F`), that's six DIDs: RPM, pedal, throttle and boost every 40 ms tick, gear and oil pressure every second (80 ms), as many to a request as the DME takes (`didsPerRequest`, 2). Speed over Mode 0x01 drops to every 5 ticks (200 ms) to make room. Gear maps 7 to −1 for reverse; boost and oil pressure, both absolute, have barometric pressure (PID `0x33`, every 5 s) subtracted. Engine speed for the device's own use (vehicle activity, the multi-PID fall back's check) comes from whichever source fills it, here `4807`. Mode 0x01 keeps the slower channels, so a tick carries two or three 0x22 requests and at most one Mode 0x01 request: 4 at the busiest. Brake pressure (`58B7`) waits for its scaling to be checked. In the M2 (2026-12-05) boost reached 86–88 kPa on a pull, but throttle read 50–69% at full pedal: what `4600` measures is still open.
+
+`core/Uds.h` builds 0x22 requests, splits replies (an ECU may leave a DID out, but not reorder them), and decodes DIDs (big-endian, signed or not, times a scale plus an offset). `core/DidPoller.h` sends the DIDs the schedule says, one request in flight shared with Mode 0x01:
+
+- **On the schedule, with Mode 0x01.** Each tick's requests go one at a time, Mode 0x01 or 0x22, slowest channel first. A 0x22 request is never abandoned at a tick: the ECU might still be working on it, and a new request could be dropped, or leave its reply's first frame waiting for flow control. So a reply that runs past the tick holds the rest of the tick's requests until it's in (they're dropped if the next tick comes first), and one unanswered for 50 ms **times out** (`kObdReplyTimeoutMs`, as for Mode 0x01).
+- **A DID joins the rotation only once it has answered alone.** One that hasn't is asked for alone, after the tick's other requests if there's room: at once when the session starts, then every 5 s (`kSilentRetryMs`) until it answers, while the schedule runs with the DIDs that have. A DID the ECU refuses ("not supported") is dropped for the session. One asked for alone in the rotation (the only one due, or after the fall back) that goes unanswered 3 times in a row (`kDidSilentAfter`) leaves it, and is asked for alone every 5 s again. So a DID that wasn't answering when the car woke up still joins once it does, and one that stops answering costs a request every 5 s, not one every turn.
+- **Falling back to one DID per request.** A request for several DIDs that times out, is malformed or refused counts against asking for several at once, since each DID answered alone. After 3 in a row (`kDidFallBackAfter`), the DIDs go one per request for the rest of the session.
+- **Its own failures.** A DID left out of a reply to several is a miss for that DID; 3 in a row mark it silent, still asked for: it costs nothing, as the other DID in the request is asked for anyway. Nothing on the 0x22 side touches Mode 0x01's rules (asking everyone, its own fall back).
+- **Mode 0x01's route.** Requests go wherever Mode 0x01 sends (`0x7DF` on the M2), replies come from the ECU's response ID, and flow control goes to its physical request ID.
+
+**In the firmware.** `VehicleLink` (`src/app/VehicleLink.h`), which `App` calls, runs the two pollers on the one schedule:
+
+- **When.** The schedule, and 0x22 polling with it, starts at the first tick once the ECU has answered and every channel's support is known. 0x22 polling carries on if Mode 0x01 falls back to one PID per request, and stops when the car is lost.
+- **One request in flight.** The tick's requests go one at a time, each only while neither poller has one in flight, so the ECU never has two at once.
+- **Keeping the replies apart.** While a 0x22 request is in flight, every frame from the ECU goes to the DID poller: Mode 0x01 has nothing in flight then, and a reply's consecutive frames carry nothing to tell whose they are. A 0x22 reply (`62 ...` or `7F 22 ...`) goes to the DID poller at any time, so one that comes after its request timed out never counts against Mode 0x01.
+- **Vehicle lost.** No reply of either kind for 2 seconds.
+- **The frame.** A DID's value goes into its field while fresh, by the same rule as the Mode 0x01 channels: three of its periods, never less than 1 s. The schema's vehicle fill mask and the `P` table include the profile's scheduled DIDs, and Device info lists them (`dids`).
+- **Logs and reports.** The log gives the schedule when it starts (`Polling: a tick every 40 ms, the busiest with 4 requests`, then `Polling: every 40 ms: DID 4807 RPM, ...`, a line per period), when 0x22 polling starts, each DID joining or leaving the rotation (`UDS: DID 5881 Gear answered - polling`, `... unanswered - asking for it alone every 5 s`, `... refused by the ECU - not polled`), and the fall back. The boot log's `Config:` lines give the tick and the bound profile's DIDs by period (`bmw-f87's 0x22 DIDs every 40 ms: 4807, 480B, 4600, 4205`, then `every 80 ms: 5881, 586F`). The D report gives the ticks (`Polling: a tick every 40 ms, busiest 4 requests`, then ticks, late and dropped requests), the 0x22 requests, replies, timeouts, malformed and refused, then a line or two per DID, like the Mode 0x01 channels (`UDS: 586F Oil press: 173.0 kPa, every 80 ms, ...`), with `skipped turns` for any channel whose tick ended before its request went. The status line still shows only the first four Mode 0x01 channels: with `bmw-f87`, speed and the temperatures, not RPM.
+
+A host test runs both pollers on the schedule against a fake DME that fails the test if it's ever sent a request while still answering one. With the M2's model (Mode 0x01 replies of 8 to 12 ms, a fifth of them up to 22 ms, 0x22 replies of 10 ms), on `bmw-f87`'s 40 ms tick (25 Hz): about 62 0x22 requests a second, the busiest tick 4 requests, about 1.4% of ticks late (each dropping one request), at most 70 requests in any second. In the M2 itself (2026-12-05): no late ticks in about 30,000, 0x22 replies in 9 ms on average and 20 at most, and frames exactly 40 ms apart.
 
 ---
 
 ## BLE
 
-The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, on every [beat](#the-cycle) (40 Hz by default) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
+The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, every `frameMs` ([The rates](#the-rates), 20 Hz on `obd2`, 25 Hz on `bmw-f87`) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
 
 The console's `P` command prints the protocol setup (service, notify characteristic, packet length, and each filled field's type, offset and scale), so setting up an app means copying it from the console.
 
@@ -244,7 +285,7 @@ The state is called Polling, not Running, because it's about whether the device 
 
 Unlike Gnimu, Polling and WaitingForVehicle move back and forth without a restart. A car switching off and on again is normal operation, not a failure. There's no sleep state: the device runs until it's switched off or unplugged.
 
-While waiting, a subscribed client still gets a packet on every beat, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
+While waiting, a subscribed client still gets a packet every `frameMs`, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
 
 ---
 
@@ -277,7 +318,8 @@ The console logs each change as `Vehicle: …`, and the status line and `D` repo
 | Job | Every | Work |
 |---|---|---|
 | `can` | 1 ms | Drains TWAI RX. Waiting: checks the bit rate, makes gateway probes, runs ECU discovery. Polling: matches replies, times out the request in flight, sends the next, and notices the car going quiet. |
-| `emit` | The cycle (`kCycleMs`, 25 ms) | The beat: encodes a Gnimu protocol frame from the latest values and notifies, if a client is subscribed, then starts the next multi-PID request. |
+| `poll` | The bound profile's `tickMs` (50 ms, `bmw-f87` 40 ms), with `can` | The poll schedule's tick: plans the tick's Mode 0x01 and 0x22 requests, which `can` sends. |
+| `emit` | The bound profile's `frameMs` (50 ms, `bmw-f87` 40 ms) | Encodes a Gnimu protocol frame from the latest values and notifies, if a client is subscribed. |
 | `power` | 100 ms | Reads the supply ADC, filters it, and logs supply and vehicle-activity changes. |
 | `ble` | 10 ms | BLE housekeeping. |
 | `led` | 25 ms | Status LED. |
@@ -289,9 +331,9 @@ Table order is priority, as in Gnimu: draining the bus comes first.
 
 ## Console and diagnostics
 
-Same port, baud and commands as Gnimu: `D` report, `C` clear counters, `V` version and config, `L` status line, a number *n* for that many status lines (`0` stops them), `R` restart. Plus `P`, which prints the BLE protocol setup, and `E`, which prints the event log (`E n` for the last *n* events). Commands may be typed in lower case. The boot log ends with this list, marking `C`, `L` and `R` as USB only, since the boot log is also read over BLE, where they're refused.
+Same port, baud and commands as Gnimu: `D` report, `C` clear counters, `V` version and config, `L` status line, a number *n* for that many status lines (`0` stops them), `R` restart. Plus `P`, which prints the BLE protocol setup, `E`, which prints the event log (`E n` for the last *n* events), and `PROFILE`, which shows the [vehicle profile](#vehicle-profiles) binding (`PROFILE <name>` binds one to this car). Commands may be typed in lower case. The boot log ends with this list, marking `C`, `L`, `R` and `PROFILE <name>` as USB only, since the boot log is also read over BLE, where they're refused.
 
-**The event log.** Every console log line is also kept, stamped with the uptime it was logged at: the first 2 KB of lines after each boot (the boot sequence, kept whole), then a rolling 16 KB of the most recent, oldest dropped first, with a count of what was dropped. A line repeated straight after itself is kept once with a count, so a retry loop doesn't fill the log. It lives in RAM, so a restart or a power cycle starts it afresh.
+**The event log.** Every console log line is also kept, stamped with the uptime it was logged at: the first 2 KB of lines after each boot (the boot sequence, kept whole), then a rolling 16 KB of the most recent, oldest dropped first, with a count of what was dropped. A line repeated straight after itself is kept once with a count, so a retry loop doesn't fill the log. Lines that repeat every few seconds with a different count, a gateway probe's result and a discovery that found no ECU, are logged the first time and on a change, then once a minute (`kRepeatLogEvery`, 12 in a row: `CAN: gateway probe 120 at 500 kbit/s: still no acknowledgement (24 in a row)`), so a long park doesn't push the drive out of the log; the D report keeps the probe count. It lives in RAM, so a restart or a power cycle starts it afresh.
 
 **The console over BLE.** The [Console characteristic](ble-protocol.md#console) carries the report commands (`D`, `E`, `E n`, `V`, `P`, and a number for status lines) to a phone, with replies as notifications ending in `0x04`, each starting with a `> ` line that names the command it answers. Commands that change the device are refused over BLE. A command that arrives while a reply is going out is answered `busy`, naming it, once that reply has finished (`core/ConsoleReply.h`'s `ConsoleGate`). A written command is handed from the BLE host's task to the loop, which runs it through the same parser as the USB console; the reply goes out one notification per `ble` job run, behind the frames, and is dropped if the client disconnects. A status line armed from BLE shares its once-a-second timing with the USB one.
 
@@ -302,30 +344,40 @@ Boot log in the same style:
 ```
 BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
-Config: hardware 12v, vehicle obd2, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
+Config: hardware 12v, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
+Config: profile obd2, none bound
 Config: BLE "Gnimu-CAN 0301821570", Gnimu protocol frame v1, 140 bytes
-Config: one frame and one multi-PID request every 25 ms (40 Hz)
+Config: a frame every 50 ms (20 Hz); a poll tick every 50 ms,
+     at most 5 requests, busiest 1
 Config: supply calibration 1.028, engine running 13.20V
 Gnimu-CAN starting
 Reset: power-on
 Watchdog: 5000 ms ✅
+Profile: obd2, none bound
 Supply: 14.20V, engine running
-CAN: controller started, listen-only ✅
-CAN: traffic at 500 kbit/s ✅
+CAN: controller ok ✅
 BLE: advertising as "Gnimu-CAN 0301821570" ✅
 Job can: every 1000 us, budget 1000 us
 ...
 Waiting for vehicle.
 Commands, each ended by Enter:
   D report, E event log (E n: the last n), V version, P protocol
+  PROFILE: the vehicle profile, its binding and this car's VIN
   A number 0-3600: that many status lines, one a second; 0 stops
   USB only: C clear counters, L status on/off (up to 3600 lines),
-  R restart
+  R restart, PROFILE <name> bind to this car (obd2: unbind)
+CAN: 12V supply - looking for the vehicle at 500 and 250 kbit/s
+Vehicle: engine running
+CAN: traffic at 500 kbit/s ✅
 OBD: answered: 0x7E8, 0x7E9
+OBD: 0x7E8 PIDs 01-20 (BE3FA813): 01 03 04 05 06 07 0B 0C 0D 0E 0F 10 11
+     13 15 1C 1F 20
+OBD: VIN 5NTJCDAE0TEST0001
+Vehicle profile: obd2 (no profile bound)
 OBD: ECU 0x7E8 chosen, polling via 0x7E0 ✅
 OBD: PID 0C RPM supported ✅
 OBD: PID 11 Throttle supported ✅
-Vehicle: engine running
+...
 ```
 
 The `D` report keeps every line below its job table within 73 columns, for a phone, continuing longer ones on an indented second line. It adds CAN and OBD lines to Gnimu's job table: bus state and error counters, the ECU being polled and every ECU that answered discovery, and for each channel its latest value with its request, reply and timeout counts, or that the ECU supports none of the polled PIDs, then the [vehicle activity](#vehicle-activity). The status line shows the state, the supply voltage, `CAN: off, no 12V` on USB alone, each channel's value and reply rate (replies per second since the previous line), the vehicle activity, and the subscribed client's packet rate.
@@ -343,7 +395,8 @@ The status LED is the XIAO's single yellow LED, so it shows patterns only, like 
 
 ## Testing
 
-- **Host tests** (`tests/run.sh`) for `core/`: the scheduler, rate tracking, device ID, console input, the supply monitor, the state machine, the LED patterns, the report, status-line and JSON text, OBD request encoding and reply parsing (including the malformed and wrong-ECU cases), the probe policy and two-frame probe, the bus search (including the bench-found probe cases), discovery (including the transmission answering first), the support bitmaps' log lines, the poller (one in flight, timeouts, support bitmaps and keeping them for the log, second-choice PIDs, negative responses, silent channels, the request cap, rate shares), multi-PID polling (the request and flow control frames, splitting replies in any order and rejecting the malformed ones, receiving replies of several frames and losing the ones out of sequence, the schedule built from the real channel table, the cycle, flow control to the physical address, telling a reply that stops after its first frame from one that times out part-way, not falling back when the car has only gone quiet or the engine has stopped, whatever the failures, PIDs left out, late cycles, a full request carrying over, failures and the fall back to one PID per request), the decoders against example replies (and their PIDs against the frame spec), the event log (boot and rolling areas, repeats, the last n), the BLE Console reply (chunks, the end byte, resending, the echo line on every kind of reply, `busy` naming the right command, the largest replies fitting), the D report's line width, vehicle activity. Each runs plain and under AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Host tests** (`tests/run.sh`) for `core/`, a file per part (`tests/test_*.cpp`): the scheduler, console, supply monitor, states, LED and text output; the bus search, probes and discovery; OBD-II and UDS 0x22 encoding, reply splitting (malformed and wrong-ECU replies included) and decoding, checked against the frame spec; both pollers (timeouts, negative responses, silent channels, the fall backs, flow control); the poll schedule (each profile's busiest tick, late ticks and dropped requests); vehicle profiles, the VIN and the `PROFILE` command, including the compile-time checks turning bad profiles away; the event log; the BLE Console reply. Each runs plain and under AddressSanitizer and UndefinedBehaviorSanitizer; the host tests build as C++20, and the protocol headers, shared with Gnimu, are also checked as C++11.
+- **Car models** (`tests/FakeCar.h`, `tests/CarModels.h`): `VehicleLink`, the code the firmware runs, driven as `App` drives it, against fake cars that answer as a model says: the M2, the Santa Cruz, and awkward cars (slow replies, flow control lost, multi-PID requests ignored, a transmission answering first, an ECU that answers "busy", one that never answers). Every run checks that no request reaches the ECU while it's still answering, the request cap, what goes in each request, and that every fresh value is one the car sent. `test_cars.cpp` runs `obd2` against every model; `test_cars_bmw_f87.cpp` runs every profile bound to every model, and checks that another car's VIN, or none, runs `obd2`.
 - **Build checks** with warnings as errors in the project's own code, as in Gnimu.
 - **On hardware**: everything on the [bench rig](#bench-rig), then the car itself: the bit-rate check or gateway probe, poll throughput, and timing under load from the diagnostics job table ([car-test.md](car-test.md)).
 
