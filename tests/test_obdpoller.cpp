@@ -11,8 +11,8 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/ObdPoller.h"
-#include "../code/GnimuCAN/src/core/VehicleActivity.h"
+#include "../code/GnimuOBD/src/core/ObdPoller.h"
+#include "../code/GnimuOBD/src/core/VehicleActivity.h"
 
 using namespace gnimu;
 

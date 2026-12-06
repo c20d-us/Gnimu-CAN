@@ -10,8 +10,8 @@
 #include <math.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/Uds.h"
-#include "../code/GnimuCAN/src/vehicles/bmw_f87.h"
+#include "../code/GnimuOBD/src/core/Uds.h"
+#include "../code/GnimuOBD/src/vehicles/bmw_f87.h"
 
 using namespace gnimu;
 

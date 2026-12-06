@@ -5,7 +5,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/RateTracker.h"
+#include "../code/GnimuOBD/src/core/RateTracker.h"
 
 using namespace gnimu;
 

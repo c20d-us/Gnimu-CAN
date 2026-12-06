@@ -35,7 +35,7 @@ namespace frame = gnimu_frame::v1;
 
 uint32_t nowMs() { return static_cast<uint32_t>(PlatformClock::nowUs() / 1000); }
 
-// Gnimu-CAN fills the vehicle and power blocks of the Gnimu Protocol Frame.
+// Gnimu-OBD fills the vehicle and power blocks of the Gnimu Protocol Frame.
 constexpr uint8_t kCapabilities = frame::kCapVehicle | frame::kCapPower;
 
 
@@ -76,7 +76,7 @@ void App::begin() {
   Watchdog::feed();
   decimalDeviceId(hardwareId(), deviceId_);
   diagnostics_.printVersion();
-  console_.log("Gnimu-CAN starting");
+  console_.log("Gnimu-OBD starting");
   char reset[64];
   formatReset(reset, sizeof(reset), reset_);
   console_.log("Reset: %s", reset);

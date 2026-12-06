@@ -1,13 +1,13 @@
-# Gnimu-CAN over BLE
+# Gnimu-OBD over BLE
 
-Gnimu-CAN streams the **[Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md)**, a telemetry frame layout shared by every Gnimu-family device. It never sends anything else. This page covers only what's specific to Gnimu-CAN: its identity, which frame fields it fills, and how to set up AutoX Data Logger (AutoXDL). The layout itself, the conventions, and the encoding rules are in the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) repo.
+Gnimu-OBD streams the **[Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md)**, a telemetry frame layout shared by every Gnimu-family device. It never sends anything else. This page covers only what's specific to Gnimu-OBD: its identity, which frame fields it fills, and how to set up AutoX Data Logger (AutoXDL). The layout itself, the conventions, and the encoding rules are in the [Gnimu protocol](https://github.com/c20d-us/Gnimu-protocol) repo.
 
 > [!NOTE]
-> The Gnimu protocol frame v1 is still in progress, so details here may change before it's published; Gnimu-CAN's 0.x releases send the layout as it stands. Everything on this page is implemented except the Control characteristic.
+> The Gnimu protocol frame v1 is still in progress, so details here may change before it's published; Gnimu-OBD's 0.x releases send the layout as it stands. Everything on this page is implemented except the Control characteristic.
 
 ## Identity
 
-The device advertises as **`Gnimu-CAN <device ID>`**, with the service UUID in its advertising data. AutoXDL's scan only lists devices that advertise the service UUID entered in its settings.
+The device advertises as **`Gnimu-OBD <device ID>`**, with the service UUID in its advertising data. AutoXDL's scan only lists devices that advertise the service UUID entered in its settings.
 
 These are the Gnimu protocol's UUIDs, the same on every Gnimu device. The Control characteristic isn't implemented yet.
 
@@ -24,12 +24,12 @@ It also provides the standard Device Information Service (`0x180A`):
 | Characteristic | Value |
 |---|---|
 | Manufacturer Name | `Gnimu Labs` |
-| Model Number | `Gnimu-CAN` |
+| Model Number | `Gnimu-OBD` |
 | Serial Number | The 10-digit device ID |
 | Firmware Revision | The firmware version, such as `0.1.0` |
 | Hardware Revision | `XIAO ESP32C6, 12V carrier v1.0` |
 
-## What Gnimu-CAN fills
+## What Gnimu-OBD fills
 
 Capabilities **12** (vehicle and power). Every field not listed here is sent as 0 with its valid bit clear; the GNSS and IMU blocks' masks are 0.
 
@@ -55,11 +55,11 @@ The `bmw-f87` sources are the M2's DME through its [vehicle profile](architectur
 
 More vehicle fields come as the firmware polls more PIDs, or reads them some other way. Each new one fills its existing frame field, so the frame and any app setup already made don't change.
 
-**State** in the header follows the device's [run states](architecture.md#run-states): 1 starting, 2 running (Gnimu-CAN's Polling state), 3 waiting for the vehicle, 4 fault. The protocol names code 2 "running" for every Gnimu device.
+**State** in the header follows the device's [run states](architecture.md#run-states): 1 starting, 2 running (Gnimu-OBD's Polling state), 3 waiting for the vehicle, 4 fault. The protocol names code 2 "running" for every Gnimu device.
 
 ## Rate
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate while a client is subscribed: one frame every `frameMs` of the bound vehicle profile, 50 ms (20 Hz) for `obd2` and 40 ms (25 Hz) for `bmw-f87`, the rate the schema's `r` and Device info's `emit_hz` give. Each frame has every field's latest value. Frames run on their own clock, apart from the requests, so a value's age in a frame varies by up to one of its poll periods (see [The rates](architecture.md#the-rates)).
+Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate while a client is subscribed: one frame every `frameMs` of the bound vehicle profile, 50 ms (20 Hz) for `obd2` and 40 ms (25 Hz) for `bmw-f87`, the rate the schema's `r` and Device info's `emit_hz` give. Each frame has every field's latest value. Frames run on their own clock, apart from the requests, so a value's age in a frame varies by up to one of its poll periods (see [The rates](architecture.md#the-rates)).
 
 AutoXDL accepts frames at whatever rate the device sends them and aligns the values to its GNSS source's cadence, with each recorded row carrying the latest value.
 
@@ -85,7 +85,7 @@ Device time is optional, but worth recording: it lets a log be re-timed afterwar
 The console's `P` command prints the same setup, laid out like the app's form:
 
 ```
-Gnimu CAN Protocol
+Gnimu-OBD Protocol
   Service         9074beb4-2f1a-4b5f-9818-fe2d2277ef05
   Notify          0752d3c3-ceaf-462f-a944-bcc06c57284b
   Packet length   140
@@ -111,14 +111,14 @@ Gnimu CAN Protocol
 The schema characteristic returns what the device fills, as defined by the frame spec:
 
 ```json
-{"v":1,"d":"Gnimu-CAN","r":20,"fill":{"vehicle":6911,"power":1}}
+{"v":1,"d":"Gnimu-OBD","r":20,"fill":{"vehicle":6911,"power":1}}
 ```
 
 `vehicle` 6911 is bits 0–7, 9, 11 and 12: every field `obd2` can fill. With a profile bound it also has the profile's fields (gear and oil pressure for `bmw-f87`), since either may run. It's fixed from boot by the binding, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
 
 ## Device info
 
-The device info characteristic returns the build and current settings, in the [format the protocol defines](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#device-info). Gnimu-CAN's `cfg` keys:
+The device info characteristic returns the build and current settings, in the [format the protocol defines](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#device-info). Gnimu-OBD's `cfg` keys:
 
 | Key | Example | Meaning |
 |---|---|---|
@@ -169,4 +169,4 @@ The `D` report keeps its lines below the job table within 73 columns, so a phone
 
 ## Limits
 
-AutoXDL connects to one custom sensor at a time, so Gnimu-CAN has one service, and the app reads at most four of its fields at once. Gnimu-CAN itself accepts one connection at a time, as the protocol requires for v1, and stops advertising while connected.
+AutoXDL connects to one custom sensor at a time, so Gnimu-OBD has one service, and the app reads at most four of its fields at once. Gnimu-OBD itself accepts one connection at a time, as the protocol requires for v1, and stops advertising while connected.

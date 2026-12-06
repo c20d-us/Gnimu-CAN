@@ -1,8 +1,8 @@
 # Architecture
 
-This page describes how the Gnimu-CAN firmware is put together. Everything here is built, bench-tested and run in a car: the Santa Cruz on `obd2`, the M2 on `bmw-f87`. The [open questions](#open-questions) at the end still need answers.
+This page describes how the Gnimu-OBD firmware is put together. Everything here is built, bench-tested and run in a car: the Santa Cruz on `obd2`, the M2 on `bmw-f87`. The [open questions](#open-questions) at the end still need answers.
 
-Gnimu-CAN reads vehicle data from CAN, either directly or via OBD-II PIDs, and streams it over BLE to a third-party app as a custom BLE sensor. It follows the shape of the [Gnimu](https://github.com/c20d-us/Gnimu) firmware: the same layers, fixed-rate scheduler, run-state machine, boot log, console and diagnostics.
+Gnimu-OBD reads vehicle data from the car's CAN bus through the OBD-II port, by OBD-II PIDs and UDS identifiers, and streams it over BLE to a third-party app as a custom BLE sensor. It follows the shape of the [Gnimu](https://github.com/c20d-us/Gnimu) firmware: the same layers, fixed-rate scheduler, run-state machine, boot log, console and diagnostics.
 
 The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (20 Hz on `obd2`, 25 Hz on `bmw-f87`) no matter how fast or slow the car answers.
 
@@ -60,7 +60,7 @@ A breadboard prototype runs the 12V carrier build unchanged. An adjustable bench
 
 ## Layers
 
-The same layers as Gnimu, plus `protocol/`, under `code/GnimuCAN/src/`, with the sketch and `Config.h` in `code/GnimuCAN/` as in Gnimu:
+The same layers as Gnimu, plus `protocol/`, under `code/GnimuOBD/src/`, with the sketch and `Config.h` in `code/GnimuOBD/` as in Gnimu:
 
 | Layer | What's in it |
 |---|---|
@@ -94,7 +94,7 @@ Two clocks, one each ([The rates](#the-rates)):
 
 ### The rates
 
-Gnimu-CAN has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) Frames and requests each have their own clock (build step 4 of the [plan](polling-proposal.md)):
+Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) Frames and requests each have their own clock (build step 4 of the [plan](polling-proposal.md)):
 
 - **Frames:** every `frameMs` of the bound [vehicle profile](#vehicle-profiles) (the `emit` job): 50 ms (20 Hz) for `obd2`, 40 ms (25 Hz) for `bmw-f87`. It's the bound profile's from boot, in any car, since the schema and Device info, read when an app connects, give it. Each frame has every field's latest value, valid while fresh. The header's device time is when it was sent.
 - **Requests:** the tick, every `tickMs` of the bound profile (the `poll` job): 50 ms for `obd2`, 40 ms for `bmw-f87`, the same as their frames. Like `frameMs`, it's the bound profile's from boot, so a car that falls back to `obd2` under a `bmw-f87` binding is polled on a 40 ms tick (build step 6 of the [plan](polling-proposal.md)). Each tick plans the requests for the channels whose turn it is, Mode 0x01 PIDs and 0x22 DIDs alike ([Polling](#polling)), and the `can` job sends them one at a time, each within a millisecond of the last reply, at most `maxRequestsPerTick(tickMs)` a tick, `kMaxObdRequestsPerSec` over the tick (5 on 50 ms, 4 on 40 ms; build step 5 of the [plan](polling-proposal.md)).
@@ -257,7 +257,7 @@ A host test runs both pollers on the schedule against a fake DME that fails the 
 
 ## BLE
 
-The device advertises as `Gnimu-CAN` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, every `frameMs` ([The rates](#the-rates), 20 Hz on `obd2`, 25 Hz on `bmw-f87`) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
+The device advertises as `Gnimu-OBD` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, every `frameMs` ([The rates](#the-rates), 20 Hz on `obd2`, 25 Hz on `bmw-f87`) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
 
 The console's `P` command prints the protocol setup (service, notify characteristic, packet length, and each filled field's type, offset and scale), so setting up an app means copying it from the console.
 
@@ -346,17 +346,17 @@ BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
 Config: hardware 12v, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
 Config: profile obd2, none bound
-Config: BLE "Gnimu-CAN 0301821570", Gnimu protocol frame v1, 140 bytes
+Config: BLE "Gnimu-OBD 0301821570", Gnimu protocol frame v1, 140 bytes
 Config: a frame every 50 ms (20 Hz); a poll tick every 50 ms,
      at most 5 requests, busiest 1
 Config: supply calibration 1.028, engine running 13.20V
-Gnimu-CAN starting
+Gnimu-OBD starting
 Reset: power-on
 Watchdog: 5000 ms ✅
 Profile: obd2, none bound
 Supply: 14.20V, engine running
 CAN: controller ok ✅
-BLE: advertising as "Gnimu-CAN 0301821570" ✅
+BLE: advertising as "Gnimu-OBD 0301821570" ✅
 Job can: every 1000 us, budget 1000 us
 ...
 Waiting for vehicle.

@@ -5,7 +5,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/Scheduler.h"
+#include "../code/GnimuOBD/src/core/Scheduler.h"
 
 using namespace gnimu;
 

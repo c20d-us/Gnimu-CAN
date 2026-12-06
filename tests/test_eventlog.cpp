@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "../code/GnimuCAN/src/core/EventLog.h"
+#include "../code/GnimuOBD/src/core/EventLog.h"
 
 using namespace gnimu;
 

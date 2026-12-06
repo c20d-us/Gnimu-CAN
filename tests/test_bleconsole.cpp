@@ -13,10 +13,10 @@
 
 #include <string>
 
-#include "../code/GnimuCAN/src/app/SystemConfig.h"
-#include "../code/GnimuCAN/src/core/ConsoleReply.h"
-#include "../code/GnimuCAN/src/core/EventLog.h"
-#include "../code/GnimuCAN/src/core/Report.h"
+#include "../code/GnimuOBD/src/app/SystemConfig.h"
+#include "../code/GnimuOBD/src/core/ConsoleReply.h"
+#include "../code/GnimuOBD/src/core/EventLog.h"
+#include "../code/GnimuOBD/src/core/Report.h"
 
 using namespace gnimu;
 

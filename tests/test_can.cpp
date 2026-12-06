@@ -7,9 +7,9 @@
 #include <assert.h>
 #include <stdio.h>
 
-#include "../code/GnimuCAN/src/core/Obd2.h"
-#include "../code/GnimuCAN/src/core/ProbePolicy.h"
-#include "../code/GnimuCAN/src/core/RepeatLog.h"
+#include "../code/GnimuOBD/src/core/Obd2.h"
+#include "../code/GnimuOBD/src/core/ProbePolicy.h"
+#include "../code/GnimuOBD/src/core/RepeatLog.h"
 
 using namespace gnimu;
 
