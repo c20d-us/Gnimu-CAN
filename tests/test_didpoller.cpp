@@ -43,7 +43,7 @@ static uint16_t did(const CanFrame& req, int j) {
 }
 
 // The request for DIDs `idx`, as the schedule asks.
-static bool ask(Poller& p, std::initializer_list<uint8_t> idx, uint32_t now, CanFrame& req) {
+static bool ask(Poller& p, std::initializer_list<uint8_t> idx, uint32_t now, TxFrame& req) {
   return p.sendDids(idx.begin(), idx.size(), now, req);
 }
 
@@ -71,7 +71,7 @@ static CanFrame brakeGear(uint8_t brake, uint8_t gear) {
 static void brakeOil(Poller& p, uint32_t now, uint8_t brake, uint8_t hi, uint8_t lo) {
   const uint8_t ff[8] = {0x10, 0x08, 0x62, 0x58, 0xB7, brake, 0x58, 0x6F};
   assert(!p.onFrame(frame(kReply, ff), now));
-  CanFrame fc;
+  TxFrame fc;
   assert(p.takeFlowControl(fc));
   assert(fc.id == kPhysical && fc.data[0] == 0x30 && fc.data[1] == 0 && fc.data[2] == 0);
   assert(!p.takeFlowControl(fc));
@@ -92,7 +92,7 @@ static void unanswered(Poller& p, uint32_t sentMs) {
 // table order. Returns the time after.
 static uint32_t joinAll(Poller& p) {
   p.start(kPhysical, 0x7DF, 0);
-  CanFrame req;
+  TxFrame req;
   uint32_t t = 0;
   for (size_t k = 0; k < 3; k++) {
     t += 25;
@@ -113,7 +113,7 @@ static uint32_t joinAll(Poller& p) {
 static void testJoinThenPairs() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p);
-  CanFrame req;
+  TxFrame req;
   // In the rotation: the schedule's pairs, one request at a time.
   t += 25;
   assert(ask(p, {kBrake, kGear}, t, req) && req.data[0] == 0x05 && did(req, 0) == 0x58B7 && did(req, 1) == 0x5881);
@@ -133,7 +133,7 @@ static void testJoinThenPairs() {
 static void testOnlyInRotation() {
   Poller p(kDecoders, 3, kConfig);
   p.start(kPhysical, 0x7DF, 0);
-  CanFrame req;
+  TxFrame req;
   // None in the rotation yet: asking for several sends nothing.
   assert(!ask(p, {kBrake, kGear}, 10, req) && p.stats().requests == 0);
   // Brake joins; a pair asked with gear still waiting carries brake alone.
@@ -148,7 +148,7 @@ static void testOnlyInRotation() {
 static void testJoinRetry() {
   Poller p(kDecoders, 3, kConfig);
   p.start(kPhysical, 0x7DF, 0);
-  CanFrame req;
+  TxFrame req;
   assert(p.joinDue(0) == kBrake && ask(p, {kBrake}, 0, req));
   unanswered(p, 0);
   assert(p.channel(kBrake).state == ChannelState::Unsupported);
@@ -177,7 +177,7 @@ static void testJoinRetry() {
 static void testTimeoutAndFallBack() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p);
-  CanFrame req;
+  TxFrame req;
   // Three pair requests in a row go unanswered and time out.
   for (int k = 0; k < 3; k++) {
     t += 100;
@@ -204,7 +204,7 @@ static void testTimeoutAndFallBack() {
 static void testPairFailuresCountInRow() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p);
-  CanFrame req;
+  TxFrame req;
   // Two failures, a good pair reply, two more: no fall back.
   for (int k = 0; k < 5; k++) {
     t += 100;
@@ -230,7 +230,7 @@ static void testPairFailuresCountInRow() {
 static void testRefused() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p);
-  CanFrame req;
+  TxFrame req;
   for (int k = 0; k < 3; k++) {
     t += 25;
     assert(ask(p, {kBrake, kGear}, t, req) && p.onFrame(negative(0x31), t + 10));
@@ -251,7 +251,7 @@ static void testRefused() {
 static void testLeftOutAndSilent() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p);
-  CanFrame req;
+  TxFrame req;
   // Gear left out of three replies: silent, still asked for; then back.
   for (int k = 0; k < 3; k++) {
     t += 25;
@@ -268,7 +268,7 @@ static void testLeftOutAndSilent() {
 static void testOtherTraffic() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p) + 25;
-  CanFrame req;
+  TxFrame req;
   assert(ask(p, {kBrake, kGear}, t, req));
   // A late Mode 0x01 reply, its negative response, another ECU, an
   // extended ID: none of them ours, the request still waits.
@@ -301,7 +301,7 @@ static void testOtherTraffic() {
 static void testSendIdStop() {
   Poller p(kDecoders, 3, kConfig);
   uint32_t t = joinAll(p) + 25;
-  CanFrame req;
+  TxFrame req;
   p.setSendId(kPhysical);
   assert(ask(p, {kBrake, kGear}, t, req) && req.id == kPhysical);
   // Stopped with a request in flight: nothing more, its reply ignored.
@@ -322,7 +322,7 @@ static void testNotScheduled() {
   Poller p(d, 3, kConfig);
   p.start(kPhysical, 0x7DF, 0);
   assert(p.channel(kGear).state == ChannelState::Off && p.channel(kGear).every == 0);
-  CanFrame req;
+  TxFrame req;
   assert(ask(p, {kBrake}, 0, req) && p.onFrame(one(0x58B7, 1), 10));
   assert(p.joinDue(20) == kOil);
   assert(!ask(p, {kGear}, 20, req));
@@ -332,7 +332,7 @@ static void testNotScheduled() {
 static void testNoDids() {
   DidPoller<1> p(nullptr, 0, kConfig);
   p.start(kPhysical, 0x7DF, 0);
-  CanFrame req;
+  TxFrame req;
   const uint8_t idx[] = {0};
   assert(!p.active() && p.joinDue(0) == 0 && !p.sendDids(idx, 1, 0, req));
   assert(p.stats().requests == 0 && p.channelCount() == 0);

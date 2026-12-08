@@ -9,7 +9,7 @@
 
 namespace gnimu {
 
-// The one schedule (docs/polling-proposal.md, The schedule): every channel a
+// The one schedule (docs/architecture.md, Polling): every channel a
 // vehicle profile polls, Mode 0x01 PIDs and 0x22 DIDs alike, on a tick of
 // its own. Channel i is due in tick k when k % every[i] == offset[i]. A
 // tick's Mode 0x01 PIDs go in one request (another past pidsPerRequest), its

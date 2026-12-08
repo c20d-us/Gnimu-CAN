@@ -13,10 +13,10 @@
 namespace gnimu {
 namespace vehicle {
 
-// 20 frames a second (decided 2026-12-05): half the BLE load of 40, two-frame
+// 20 frames a second: half the BLE load of 40, two-frame
 // replies (the Santa Cruz's) fit the 50 ms tick easily, and it's still 4
 // frames per refresh on a car like the M2, whose Mode 0x01 values refresh at
-// 5 Hz (docs/polling-proposal.md, Rates).
+// 5 Hz (docs/architecture.md, The rates).
 constexpr Profile kObd2 = {.frameMs = 50, .tickMs = 50};
 
 }  // namespace vehicle

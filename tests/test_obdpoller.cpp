@@ -76,7 +76,7 @@ static void testSupportBitmap() {
 static void testOneInFlight() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 1000);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(1000, req));
   assert(req.id == 0x7E0 && req.data[1] == 0x01);
   const uint8_t first = req.data[2];
@@ -101,7 +101,7 @@ static void testOneInFlight() {
 static void testTimeout() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req));
   p.checkTimeout(49);
   assert(!p.next(49, req));
@@ -123,7 +123,7 @@ static void testUnsupportedAndOffSkipped() {
   assert(p.channel(1).state == ChannelState::Unsupported);
   assert(p.channel(2).state == ChannelState::Off);
   for (uint32_t t = 0; t < 1000; t += 10) {
-    CanFrame req;
+    TxFrame req;
     if (p.next(t, req)) {
       assert(req.id == 0x7E1 && req.data[2] == 0x0C);
       assert(p.onFrame(reply(0x7E9, 0x0C, 0, 0), t + 1));
@@ -140,7 +140,7 @@ static void testFairShare() {
   ObdPoller<2> p(channels, kPoller);
   p.start(0x7E0, kBoth, 0);
   for (uint32_t t = 0; t < 10000; t += 10) {
-    CanFrame req;
+    TxFrame req;
     if (p.next(t, req)) assert(p.onFrame(reply(0x7E8, req.data[2], 0, 0), t + 2));
   }
   assert(p.channel(0).replies >= 450 && p.channel(0).replies <= 501);
@@ -150,7 +150,7 @@ static void testFairShare() {
 static void testStartClears() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req));
   p.start(0x7E2, kBoth, 500);
   assert(p.channel(0).requests == 0 && p.channel(1).requests == 0);
@@ -165,7 +165,7 @@ static void testLaterBitmaps() {
   ObdPoller<4> p(channels, kPoller);
   p.start(0x7E0, bit(0x0C) | bit(0x20), 0);
   assert(p.channel(1).state == ChannelState::Unknown && !p.supportKnown());
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req) && req.data[2] == 0x20);  // the bitmap first
   assert(p.onFrame(bitmapReply(0x7E8, 0x20, bit(0x2F - 0x20) | bit(0x20)), 5));
   assert(p.channel(1).state == ChannelState::Polling);
@@ -254,7 +254,7 @@ static void testLaterBitmaps() {
 static void testNegativeResponses() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0);
-  CanFrame req;
+  TxFrame req;
   // "Pending": keep waiting, past the usual timeout.
   assert(p.next(0, req));
   const uint8_t first = req.data[2];
@@ -288,7 +288,7 @@ static void testSilentChannelBacksOff() {
   p.start(0x7E0, kBoth, 0);
   uint32_t asked11 = 0;
   for (uint32_t t = 0; t < 10000; t += 10) {
-    CanFrame req;
+    TxFrame req;
     p.checkTimeout(t);
     if (!p.next(t, req)) continue;
     if (req.data[2] == 0x0C) {
@@ -301,7 +301,7 @@ static void testSilentChannelBacksOff() {
   assert(asked11 >= 3 && asked11 <= 6);  // 3 to go silent, then every 5 s
   assert(p.channel(0).replies > 200);
   // It answers again: back to its rate.
-  CanFrame req;
+  TxFrame req;
   for (uint32_t t = 10000; t < 20000; t += 10) {
     p.checkTimeout(t);
     if (p.next(t, req)) p.onFrame(reply(0x7E8, req.data[2], 0, 0), t + 1);
@@ -318,7 +318,7 @@ static void testRequestCap() {
   p.start(0x7E0, kBoth, 0);
   uint32_t sent = 0;
   for (uint32_t t = 0; t < 1000; t += 1) {
-    CanFrame req;
+    TxFrame req;
     if (p.next(t, req)) {
       sent++;
       p.onFrame(reply(0x7E8, req.data[2], 0, 0), t);
@@ -332,7 +332,7 @@ static void testRequestCap() {
 static void testShortReplyHasNoValue() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, bit(0x0C), 0);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req) && req.data[2] == 0x0C);
   CanFrame shortReply = reply(0x7E8, 0x0C, 0x0C, 0);
   shortReply.data[0] = 3;  // mode, PID, one byte: RPM has two
@@ -349,7 +349,7 @@ static void testShortReplyHasNoValue() {
 static void testAsksEveryoneWhenDirectGoesUnanswered() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0);
-  CanFrame req;
+  TxFrame req;
   uint32_t t = 0;
   for (int i = 0; i < 3; i++) {
     assert(p.next(t, req) && req.id == 0x7E0);
@@ -369,7 +369,7 @@ static void testAsksEveryoneWhenDirectGoesUnanswered() {
 static void testDirectAnsweredNeverSwitches() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req) && p.onFrame(reply(0x7E8, req.data[2], 1, 2), 5));
   uint32_t t = 10;
   for (int i = 0; i < 10; i++) {
@@ -384,7 +384,7 @@ static void testDirectAnsweredNeverSwitches() {
 static void testStartAskingEveryone() {
   ObdPoller<2> p(kTwo, kPoller);
   p.start(0x7E0, kBoth, 0, true);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(0, req) && req.id == 0x7DF && !p.takeSwitchedToEveryone());
 }
 
@@ -394,7 +394,7 @@ static void testBitmapRetriedUntilEveryone() {
   const PollChannelConfig channels[] = {{0x0C, 40, 2}, {0x2F, 1000, 1}};
   ObdPoller<2> p(channels, kPoller);
   p.start(0x7E0, bit(0x0C) | bit(0x20), 0);
-  CanFrame req;
+  TxFrame req;
   uint32_t t = 0;
   for (int i = 0; i < 3; i++) {
     assert(p.next(t, req) && req.data[2] == 0x20 && req.id == 0x7E0);

@@ -194,7 +194,7 @@ Every profile is now in every build (`src/vehicles/Profiles.h`), and `build.sh` 
 - **Sources** are the ECU entry and per-decoder fields (value map, function, subtracted helper PID); a separate source interface, and a byte offset within a DID, wait until a profile needs them.
 - **Periods per channel** are Mode 0x01's `every` changes and the rotation, as today; per-channel periods in milliseconds come with the one schedule (step 5).
 - **The VIN read adds up to 300 ms** (`kVinReplyMs`) between discovery and polling, and only for a car that doesn't answer it. A car whose flow control never arrives can't give its VIN (a reply of three frames), so it runs `obd2`.
-- **`bmw-f87`'s maker codes** (`WBS`, `WBA`) aren't yet checked against the M2's own VIN.
+- **`bmw-f87`'s maker code** is `WBS` (BMW M GmbH) only.
 - **Subtracted values** are tested through the poll table (the helper polled for the DID) but not yet on a car model, since no profile uses one until step 3.
 
 ### Step 3's notes

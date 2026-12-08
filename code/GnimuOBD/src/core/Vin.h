@@ -6,7 +6,7 @@
 
 // The vehicle identification number (Mode 0x09 PID 02), and choosing the
 // profile a vehicle session runs from the one bound to a VIN
-// (docs/polling-proposal.md, Choosing the profile). Pure logic.
+// (docs/architecture.md, Vehicle profiles). Pure logic.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -25,7 +25,7 @@ constexpr uint8_t kPidVin = 0x02;
 // padding some ECUs put before it.
 constexpr size_t kMaxReplyBytes = 24;
 
-inline CanFrame request(uint32_t id) { return readOnlyRequest<kModeVehicleInfo>(id, &kPidVin, 1); }
+inline TxFrame request(uint32_t id) { return readOnlyRequest<kModeVehicleInfo>(id, &kPidVin, 1); }
 
 // The VIN from a reply's payload (0x49 0x02, usually a count byte of 1, then
 // 17 characters; some ECUs pad before it with zeros). Checked only loosely:

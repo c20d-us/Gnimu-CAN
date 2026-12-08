@@ -22,31 +22,22 @@
 namespace gnimu {
 namespace config {
 
-// Scheduler jobs: how often each runs, and the time budget past which a run
-// counts as an overrun in the D report.
+// Scheduler jobs (docs/architecture.md, Scheduler jobs): how often each runs,
+// and the time budget past which a run counts as an overrun in the D report.
 
-// CAN: drains the controller's receive queue, checks the bit rate, makes
-// gateway probes and asks for an ECU. Nothing waits inside it: a request is
-// sent, and later runs take the reply or time it out.
 // Every millisecond, so a reply's flow control and the next request go out
-// within about a millisecond.
+// within about a millisecond of it.
 constexpr uint32_t kCanPeriodUs = 1000;
 constexpr uint32_t kCanBudgetUs = 1000;
-// The poll schedule's tick (docs/architecture.md, The rates): every tick,
-// the tick's Mode 0x01 and 0x22 requests planned (core/PollTicks.h); the
-// can job sends them. Every tickMs of the bound vehicle profile (App sets
-// the period at boot; this is until then).
+// The poll tick and the frames follow the bound vehicle profile's tickMs and
+// frameMs, which App sets at boot; these are until then.
 constexpr uint32_t kPollPeriodUs = vehicle::kObd2.tickMs * 1000;
 constexpr uint32_t kPollBudgetUs = 1000;
-// The frames, on their own clock: a Gnimu protocol frame while a client is
-// subscribed, every frameMs of the bound vehicle profile (App sets the
-// period at boot; this is until then).
 constexpr uint32_t kEmitPeriodUs = vehicle::kObd2.frameMs * 1000;
 constexpr uint32_t kEmitBudgetUs = 2000;
-// The supply voltage: one ADC reading per period, filtered.
+// 10 Hz: the supply filter (kSupplyEmaAlpha) is tuned for it.
 constexpr uint32_t kPowerPeriodUs = 100000;
 constexpr uint32_t kPowerBudgetUs = 1000;
-// BLE housekeeping: connection-edge logging.
 constexpr uint32_t kBlePeriodUs = 10000;
 constexpr uint32_t kBleBudgetUs = 1000;
 constexpr uint32_t kLedPeriodUs = 25000;
@@ -74,24 +65,23 @@ constexpr uint32_t kStatusMaxCount = 3600;
 
 // CAN bring-up
 
-// While waiting for the vehicle, it listens, switching between the bit rates
-// this often (or sooner, at the first bus error) until it hears clean
-// traffic. Traffic at the rate it's listening at is confirmed by its first
-// clean frame, so finding a live bus takes milliseconds, not a window.
+// How long it listens at one bit rate before trying the other (sooner at a
+// bus error). A live bus is confirmed by its first clean frame, so this
+// only sets how long a silent bus takes to count as silent.
 constexpr uint32_t kCanRateWindowMs = 2000;
-// Gateway probe: one single-shot frame every kProbeIntervalMs while the bus
-// stays silent at both rates, each waiting kProbeReplyMs for an ECU's reply.
-// Longer than the 50 ms ISO 15765-4 P2 limit: a gateway passing the request
-// on may answer later, and waiting costs nothing.
+// A gateway probe every this often while the bus is silent at both rates.
 constexpr uint32_t kProbeIntervalMs = 5000;
-// A gateway probe's or a discovery's result, the same every 5 s: logged the
-// first time and on a change, then every this many in a row (once a minute),
-// so a long park doesn't push the drive out of the event log (core/RepeatLog.h).
-constexpr uint32_t kRepeatLogEvery = 12;
+// A probe's wait for a reply: well past the 50 ms ISO 15765-4 P2 limit, since
+// a gateway passing the request on may answer later, and waiting costs
+// nothing.
 constexpr uint32_t kProbeReplyMs = 1000;
 // How long the controller gets to report a probe frame sent or failed: a
 // single 8-byte frame takes well under 1 ms at 250 kbit/s.
 constexpr uint32_t kProbeTxConfirmMs = 20;
+// A probe's or a discovery's result, the same every 5 s, is logged the first
+// time and on a change, then every this many in a row (once a minute), so a
+// long park doesn't push the drive out of the event log.
+constexpr uint32_t kRepeatLogEvery = 12;
 
 // OBD-II polling
 
@@ -128,8 +118,7 @@ constexpr uint8_t kAskEveryoneAfterTimeouts = 3;
 // rest of the session.
 constexpr uint8_t kBundleFallBackAfter = 3;
 
-// The vehicle profile's 0x22 polling (src/vehicles, core/DidPoller.h), on
-// the same schedule as Mode 0x01.
+// The vehicle profile's 0x22 polling (core/DidPoller.h).
 // Missed answers in a row: a DID in a two-DID request counts as silent but
 // keeps its turns; one asked for alone leaves the rotation, and is asked for
 // alone every kSilentRetryMs until it answers.

@@ -64,7 +64,7 @@ Every [vehicle profile](docs/architecture.md#vehicle-profiles) is in every build
 
 With a USB-C host, connect USB before powering the board from 12V, or it won't show up (see [Bench rig](docs/architecture.md#bench-rig)).
 
-The host tests cover the hardware-independent logic in `code/GnimuOBD/src/core`, and run discovery and polling (`src/app/VehicleLink.h`) against modelled cars, the M2, the Santa Cruz and some awkward ones, with every vehicle profile bound to each:
+The host tests cover the hardware-independent logic in `code/GnimuOBD/src/core`, and run everything the firmware does on the CAN bus (`src/app/ObdBus.h`: the bus search, the gateway probe, discovery and polling) against modelled cars, the M2, the Santa Cruz and some awkward ones, with every vehicle profile bound to each:
 
 ```bash
 tests/run.sh
@@ -81,7 +81,7 @@ code/GnimuOBD/          The Gnimu-OBD firmware sketch
     platform/           The board: clock, watchdog, reset reason, CAN controller, LED, supply ADC, console port
     peripherals/        BLE (the Gnimu service on NimBLE)
     protocol/           The Gnimu protocol frame encoder, copied from Gnimu-protocol
-    app/                The job table, states, boot log, console and diagnostics; VehicleLink: discovery and polling (host-tested)
+    app/                The job table, states, boot log, console and diagnostics; ObdBus: the bus search, probe, discovery and polling (host-tested)
     vehicles/           Vehicle profiles: obd2, bmw-f87
 docs/
   architecture.md       Firmware design

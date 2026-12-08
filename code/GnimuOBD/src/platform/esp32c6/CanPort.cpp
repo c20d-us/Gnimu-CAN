@@ -105,7 +105,7 @@ void CanPort::stop() {
   setSilent(true);
 }
 
-bool CanPort::send(const CanFrame& f) {
+bool CanPort::send(const TxFrame& f) {
   if (!running || listenOnlyMode) return false;
   twai_message_t m = {};
   m.identifier = f.id;
@@ -126,7 +126,7 @@ bool CanPort::receive(CanFrame& f) {
   return true;
 }
 
-bool CanPort::sendSingleShot(const CanFrame& f) {
+bool CanPort::sendSingleShot(const TxFrame& f) {
   if (!running || listenOnlyMode) return false;
   // Clear any alerts left from earlier frames, so txOutcome() reports this one.
   uint32_t stale = 0;

@@ -73,7 +73,7 @@ struct Rig {
       : obd(kPids, oc), ticks(obd, did, {20, 6, 2, maxPerTick}) {
     // The first PID alone, answered: support known, ready for the schedule.
     obd.start(0x7E0, kSupport, 0);
-    CanFrame req;
+    TxFrame req;
     assert(obd.next(0, req) && !isDid(req));
     obd.onFrame(answer(req), 5);
     assert(obd.ready());
@@ -93,7 +93,7 @@ struct Rig {
   // A tick, every request it sends answered at once. Returns how many went.
   size_t tickAnswered(CanFrame* sent = nullptr) {
     ticks.tick(now);
-    CanFrame req;
+    TxFrame req;
     size_t n = 0;
     while (ticks.next(now + 1, req)) {
       if (sent) sent[n] = req;
@@ -149,7 +149,7 @@ static void testLateAndDropped() {
   Rig r;
   for (int k = 0; k < 8; k++) r.tickAnswered();
   // Find a tick with two requests; answer neither in time.
-  CanFrame req;
+  TxFrame req;
   for (int k = 0; k < 8; k++) {
     r.ticks.tick(r.now);
     assert(r.ticks.next(r.now + 1, req));
@@ -160,7 +160,7 @@ static void testLateAndDropped() {
       continue;
     }
     // The DIDs went first; Mode 0x01 waits for their reply.
-    CanFrame other;
+    TxFrame other;
     assert(r.did.busy() && !r.ticks.next(r.now + 10, other));
     r.did.checkTimeout(r.now + 50);  // unanswered past the next tick
     r.now += 20;
@@ -195,7 +195,7 @@ static void testSilentRests() {
   assert(!r.obd.bundling());
   uint32_t silentAt = 0, throttleAfter = 0;
   const uint32_t rpmBefore = r.obd.channel(0).replies;
-  CanFrame req;
+  TxFrame req;
   while (r.now < 15000) {
     r.ticks.tick(r.now);
     bool timedOut = false;
@@ -222,7 +222,7 @@ static void testStop() {
   Rig r;
   r.ticks.stop();
   r.ticks.tick(r.now);
-  CanFrame req;
+  TxFrame req;
   assert(!r.ticks.started() && !r.ticks.next(r.now, req));
   r.ticks.start();
   assert(r.tickAnswered() > 0 && r.ticks.stats().ticks == 1);

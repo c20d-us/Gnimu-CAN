@@ -36,34 +36,22 @@ constexpr float kEngineRunningV = 13.2f;
 
 // CAN
 
-// The gateway probe (docs/architecture.md, Bring-up): with the bus silent,
-// the car may be on behind a gateway, so the device sends one single-shot
-// OBD-II request to see, at this bit rate, which nearly every gatewayed car
-// uses.
+// The gateway probe's bit rate (docs/architecture.md, Bring-up): nearly
+// every gatewayed car uses 500 kbit/s.
 constexpr uint32_t kGatewayProbeBitrate = 500000;
 
 // OBD-II polling
 
-// Multi-PID polling (docs/architecture.md, Polling): each tick of the poll
-// schedule (the bound vehicle profile's tickMs, src/vehicles), one request
-// for the Mode 0x01 channels whose turn it is, up to kObdMaxPidsPerRequest
-// at once. 1 asks for one PID per request.
-// A car that can't take several PIDs per request falls back to one by itself.
-// The OBD-II spec allows up to 6 PIDs per request.
+// The most Mode 0x01 PIDs in one request (docs/architecture.md, Polling):
+// 1 to 6 (SAE J1979). A car that can't take several falls back to one by
+// itself, so 6 costs nothing on such a car.
 constexpr uint32_t kObdMaxPidsPerRequest = 6;
 
 // The Mode 0x01 channels: which to poll and how often, in ticks of the poll
-// schedule (the bound profile's tickMs): 1 is every tick, 4 every fourth,
-// and so on; 0 turns a channel off. A profile's tick scales them all. With
-// several PIDs per request, a channel is in every every'th request, so its
-// rate is exact while the car answers within a tick. When running one PID
-// per request, the rates are targets: a tick holds at most
-// kMaxObdRequestsPerSec's share, the slowest channels first. The startup log
-// gives each channel's period in ms, and the D report and status line the
-// rate each one actually gets. Order matters: ECU discovery prefers the ECU
-// supporting the first channels, and the status line shows the first four
-// polled. How each PID decodes is fixed
-// by the standard (src/core/Obd2Pids.h).
+// schedule (the bound profile's tickMs, docs/architecture.md, Polling); 0
+// turns a channel off. Order matters: ECU discovery prefers the ECU that
+// supports the first channels, and the status line shows the first four
+// polled. How each PID decodes is fixed by the standard (src/core/Obd2Pids.h).
 struct ObdPoll {
   gnimu_frame::v1::Field field;
   uint32_t every;  // ticks
