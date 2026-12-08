@@ -35,5 +35,13 @@ int main() { gnimu::readOnlyRequest<0x2E>(0x7E0, nullptr, 0); }' |
   echo "readOnlyRequest<0x2E> compiled: a write could be sent" >&2
   exit 1
 fi
+# ...and the send paths take only what ReadRequest.h builds: a CanFrame made
+# by hand must not compile as one to send.
+if echo '#include "../code/GnimuOBD/src/core/CanIo.h"
+void f(gnimu::CanTx& tx) { gnimu::CanFrame c = {}; tx.send(c); }' |
+  g++ -std=gnu++20 -fsyntax-only -x c++ - 2>/dev/null; then
+  echo "CanTx::send took a hand-built CanFrame" >&2
+  exit 1
+fi
 python3 check_obd_spec.py
 echo "all suites passed (plain and sanitized)"

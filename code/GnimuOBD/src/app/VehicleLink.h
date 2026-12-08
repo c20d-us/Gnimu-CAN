@@ -8,18 +8,18 @@
 // everyone), the VIN (Mode 0x09 PID 02) and with it the session's vehicle
 // profile (src/vehicles, core/Vin.h), Mode 0x01 polling (core/ObdPoller.h)
 // and the profile's 0x22 polling (core/DidPoller.h) on one schedule
-// (core/PollTicks.h), and the console lines about them. No hardware: it sends frames and logs lines
-// through a LinkPort, and App (or a host test's fake car) gives it the
-// frames heard and the time.
+// (core/PollTicks.h), and the console lines about them. No hardware: it sends
+// frames through a CanTx and logs lines through a LogPort, and ObdBus (or a
+// host test's fake car) gives it the frames heard and the time.
 //
-// App keeps what decides when to ask: the bus search, the gateway probe, the
-// run state, and the controller (listen-only or active). The sequence, from
-// App's side:
+// ObdBus (app/ObdBus.h) keeps what decides when to ask: the bus search, the
+// gateway probe, and the controller (listen-only or active). The sequence,
+// from its side:
 //   restart(now)              traffic confirmed: discovery is due at once
-//   due(now) -> discover()    App has put the controller in active mode
+//   due(now) -> discover()    the controller is in active mode
 //   onFrame() for every frame heard, update() every can job, tick() every poll tick
 //   update() returns EcuFound (VIN read, profile chosen, polling from here),
-//   NoEcu (App goes back to listening), or VehicleLost (back to waiting)
+//   NoEcu (back to listening), or VehicleLost (back to waiting)
 //   stop()                    CAN off, or the bus went quiet
 
 #include <stdarg.h>
@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "../core/CanFrame.h"
+#include "../core/CanIo.h"
 #include "../core/DeviceStatus.h"
 #include "../core/DidPoller.h"
 #include "../core/IsoTp.h"
@@ -47,17 +48,6 @@
 #include "SystemConfig.h"
 
 namespace gnimu {
-
-// What VehicleLink needs from outside: sending a frame, and a console line.
-class LinkPort {
- public:
-  // False if the frame couldn't be queued.
-  virtual bool send(const CanFrame& f) = 0;
-  virtual void log(const char* line) = 0;
-
- protected:
-  ~LinkPort() = default;
-};
 
 // What an update or a discovery came to, for App's run state.
 enum class LinkEvent : uint8_t {
@@ -153,8 +143,9 @@ class VehicleLink {
   // `summary` is App's: the reports and the frame read it. VehicleLink fills
   // everything in it but `activity`. `binding` is the saved profile binding,
   // checked each time a car is found.
-  VehicleLink(LinkPort& port, ObdSummary& summary, const ProfileBinding& binding)
-      : port_(port),
+  VehicleLink(CanTx& tx, LogPort& log, ObdSummary& summary, const ProfileBinding& binding)
+      : tx_(tx),
+        log_(log),
         summary_(summary),
         binding_(binding),
         discovery_({config::kObdReplyTimeoutMs, config::kDiscoveryRetryMs}),
@@ -203,7 +194,7 @@ class VehicleLink {
     step_ = Step::Discovering;
     discovery_.begin(nowMs);
     // Not queued: the round ends at once with no replies, and backs off.
-    if (!port_.send(obd2::mode01Request(0x00))) return finishDiscovery(nowMs);
+    if (!tx_.send(obd2::mode01Request(0x00))) return finishDiscovery(nowMs);
     return LinkEvent::None;
   }
 
@@ -236,7 +227,7 @@ class VehicleLink {
       if (f.id != responseId_ || f.extended || vinDone_) return true;
       switch (vinRx_.frame(f.data, f.len)) {
         case VinRx::Step::SendFlowControl:
-          port_.send(obd2::flowControl(responseId_ - 8));
+          tx_.send(flowControl(responseId_ - 8));
           break;
         case VinRx::Step::Complete:
           vin::parse(vinRx_.payload(), vinRx_.length(), vin_);
@@ -253,15 +244,15 @@ class VehicleLink {
     if (step_ == Step::Polling) {
       // The DID poller's frames (DidPoller::wants) go only to it: a 0x22
       // reply must never count against Mode 0x01.
-      CanFrame fc;
+      TxFrame fc;
       if (didPoller_.wants(f)) {
         didPoller_.onFrame(f, nowMs);
-        if (didPoller_.takeFlowControl(fc)) port_.send(fc);
+        if (didPoller_.takeFlowControl(fc)) tx_.send(fc);
         return true;
       }
       poller_.onFrame(f, nowMs);
       // A reply's first frame: the rest follows once the ECU has flow control.
-      if (poller_.takeFlowControl(fc)) port_.send(fc);
+      if (poller_.takeFlowControl(fc)) tx_.send(fc);
       return true;
     }
     if (step_ != Step::Discovering) return false;
@@ -335,8 +326,8 @@ class VehicleLink {
     }
     // One request in flight between them: the tick's, in its order, once
     // the schedule runs; before that, the bitmaps and the first replies.
-    CanFrame request;
-    if (ticks_.started() ? ticks_.next(nowMs, request) : poller_.next(nowMs, request)) port_.send(request);
+    TxFrame request;
+    if (ticks_.started() ? ticks_.next(nowMs, request) : poller_.next(nowMs, request)) tx_.send(request);
     return LinkEvent::None;
   }
 
@@ -448,7 +439,7 @@ class VehicleLink {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    port_.log(buf);
+    log_.log(buf);
   }
 
   // A difference: helper channel `m` (kChannels: none) subtracted, and fresh
@@ -537,7 +528,7 @@ class VehicleLink {
     vinDone_ = false;
     vinRx_.reset();
     vinSentMs_ = now;
-    if (!port_.send(vin::request(obd2::kFunctionalRequestId))) vinDone_ = true;
+    if (!tx_.send(vin::request(obd2::kFunctionalRequestId))) vinDone_ = true;
   }
 
   // The VIN read, or not: the session's profile, and polling.
@@ -688,7 +679,8 @@ class VehicleLink {
     }
   }
 
-  LinkPort& port_;
+  CanTx& tx_;
+  LogPort& log_;
   ObdSummary& summary_;
   const ProfileBinding& binding_;
   // The session's profile (obd2 until a car is found) and its Mode 0x01

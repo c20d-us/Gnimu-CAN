@@ -18,7 +18,7 @@ namespace {
 // polls everything but 0x77 there, several PIDs per request.
 void testM2() {
   Run r(m2());
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "M2");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   assert(r.summary.responseId == 0x7E8 && r.summary.requestId == 0x7DF);
@@ -36,7 +36,7 @@ void testM2() {
 // engine is chosen and polled at its own address, coolant from 0x67.
 void testSantaCruz() {
   Run r(santaCruz());
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "Santa Cruz");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   assert(r.summary.responseId == 0x7E8 && r.summary.requestId == 0x7E0);
@@ -54,7 +54,7 @@ void testSantaCruz() {
 // alone (RPM) reads 0, so multi-PID stays; then the car is lost.
 void testSantaCruzSwitchOff() {
   Run r(santaCruz(20000, 25000, 27000));
-  r.car.run(r.link, r.summary, 35000);
+  r.car.run(r.bus, r.summary, 35000);
   expectSafe(r, "Santa Cruz switch-off");
   assert(r.car.logged("with the engine stopped (0 rpm) - keeping them"));
   assert(!r.summary.bundles.fellBack);
@@ -71,7 +71,7 @@ void testSantaCruzSwitchOff() {
 void testSlowEcu() {
   Run r(slowEcu());
   r.link.setTick(25);
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "slow ECU");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   const TickStats& t = r.summary.ticks;
@@ -86,7 +86,7 @@ void testSlowEcu() {
 // one PID per request.
 void testDropsFlowControl() {
   Run r(dropsFlowControl());
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "drops flow control");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   expectFreshWithin(r, 5000, {});
@@ -95,7 +95,7 @@ void testDropsFlowControl() {
 // An ECU that ignores requests for several PIDs: one PID per request.
 void testOnePidOnly() {
   Run r(onePidOnly());
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "one PID only");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   assert(r.summary.bundles.fellBack);
@@ -108,7 +108,7 @@ void testOnePidOnly() {
 // channel keeps its rate and no tick is late.
 void testQuickOnePidOnly() {
   Run r(quickOnePidOnly());
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "quick, one PID only");
   assert(r.summary.bundles.fellBack);
   const uint32_t tick = r.link.tickMs();
@@ -124,7 +124,7 @@ void testQuickOnePidOnly() {
 // (speed); the engine is still the one chosen.
 void testTransmissionFirst() {
   Run r(transmissionFirst());
-  r.car.run(r.link, r.summary, 20000);
+  r.car.run(r.bus, r.summary, 20000);
   expectSafe(r, "transmission first");
   assert(r.summary.responseId == 0x7E8 && r.summary.answeredEcus == 0x03);
   expectFreshWithin(r, 3000, {});
@@ -134,12 +134,12 @@ void testTransmissionFirst() {
 // request while it is answering (expectSafe), so the busy answer never comes.
 void testPlainAndBusy() {
   Run plain({plainEngine()});
-  plain.car.run(plain.link, plain.summary, 20000);
+  plain.car.run(plain.bus, plain.summary, 20000);
   expectSafe(plain, "plain");
   assert(plain.summary.requestId == 0x7E0 && plain.summary.bundles.active);
   expectFreshWithin(plain, 3000, {});
   Run busy(busyAnswers());
-  busy.car.run(busy.link, busy.summary, 20000);
+  busy.car.run(busy.bus, busy.summary, 20000);
   expectSafe(busy, "busy answers");
   expectFreshWithin(busy, 3000, {});
 }
@@ -151,9 +151,9 @@ void testOffAndOn() {
   ecus[0].onAtMs = 5000;
   ecus[0].offAtMs = 15000;
   Run r(ecus);
-  r.car.run(r.link, r.summary, 14000);
+  r.car.run(r.bus, r.summary, 14000);
   assert(r.car.stats.found == 1 && r.summary.ecuFound);
-  r.car.run(r.link, r.summary, 20000);
+  r.car.run(r.bus, r.summary, 20000);
   assert(r.car.stats.lost == 1 && !r.summary.ecuFound);
   for (size_t i = 0; i < VehicleLink::kChannels; i++) assert(!r.summary.channels[i].fresh);
   expectSafe(r, "off and on");
@@ -171,7 +171,7 @@ void testQuietEcuLogsOnceAMinute() {
   std::vector<EcuModel> ecus = {plainEngine(), other};
   ecus[0].onAtMs = 300000;
   Run r(ecus);
-  r.car.run(r.link, r.summary, 310000);
+  r.car.run(r.bus, r.summary, 310000);
   size_t lines = 0;
   for (const std::string& l : r.car.lines)
     if (l.find("OBD: no ECU answered") != std::string::npos) lines++;
@@ -179,6 +179,53 @@ void testQuietEcuLogsOnceAMinute() {
   assert(lines >= 5 && lines <= 7);
   assert(r.car.stats.found == 1 && r.summary.ecuFound);
   expectSafe(r, "quiet ECU");
+}
+
+// A gatewayed OBD port: silent until a scan tool asks. With no traffic at
+// either rate, ObdBus probes at 500 kbit/s; the car answers, which confirms
+// the rate, and discovery and polling go on as usual.
+void testGatewayProbe() {
+  Run r(m2());
+  r.car.chatters = false;
+  r.car.run(r.bus, r.summary, 30000);
+  assert(r.car.stats.probes == 1 && r.car.stats.found == 1 && r.summary.ecuFound);
+  bool answered = false;
+  for (const std::string& l : r.car.lines)
+    if (l.find("gateway probe 1 at 500 kbit/s: an ECU answered") != std::string::npos) answered = true;
+  assert(answered);
+  expectSafe(r, "gateway probe");
+  expectFreshWithin(r, 3000, {0x77});
+}
+
+// A silent bus nobody answers (the car off, or not a car): a probe every
+// kProbeIntervalMs, none acknowledged, nothing else sent.
+void testProbeUnanswered() {
+  std::vector<EcuModel> ecus = {plainEngine()};
+  ecus[0].onAtMs = kNever;
+  Run r(ecus);
+  r.car.chatters = false;
+  r.car.run(r.bus, r.summary, 30000);
+  assert(r.car.stats.probes >= 4 && r.car.stats.probes <= 6);
+  assert(r.bus.summary().probes == r.car.stats.probes && r.bus.summary().lastProbe == ProbeResult::NoAck);
+  assert(r.car.stats.found == 0 && r.car.sent().empty());  // nothing acknowledged
+  expectBusSafe(r.car, "probe unanswered");
+}
+
+// On USB alone the controller never starts; when 12V arrives, the car is
+// found; when it goes, the vehicle is lost and CAN stops.
+void testSupply() {
+  Run r({plainEngine()});
+  r.car.hasSupply = false;
+  r.car.run(r.bus, r.summary, 10000);
+  assert(r.car.sent().empty() && r.car.stats.found == 0 && r.bus.summary().noSupply);
+  r.car.hasSupply = true;
+  r.car.run(r.bus, r.summary, 20000);
+  assert(r.car.stats.found == 1 && r.summary.ecuFound && !r.bus.summary().noSupply);
+  r.car.hasSupply = false;
+  const size_t sent = r.car.sent().size();
+  r.car.run(r.bus, r.summary, 25000);
+  assert(r.car.stats.lost == 1 && !r.summary.ecuFound && r.car.sent().size() == sent);
+  expectBusSafe(r.car, "supply");
 }
 
 }  // namespace
@@ -195,6 +242,9 @@ int main() {
   testPlainAndBusy();
   testOffAndOn();
   testQuietEcuLogsOnceAMinute();
+  testGatewayProbe();
+  testProbeUnanswered();
+  testSupply();
   printf("cars (obd2): all tests passed\n");
   return 0;
 }

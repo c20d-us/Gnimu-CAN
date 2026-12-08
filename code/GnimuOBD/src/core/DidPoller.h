@@ -152,7 +152,7 @@ class DidPoller {
   // The request for DIDs `index` (n of them, at most uds::kMaxDidsPerRequest):
   // those in the rotation, or one waiting to join asked alone. False if
   // there's nothing to send, or a request is in flight.
-  bool sendDids(const uint8_t* index, size_t n, uint32_t nowMs, CanFrame& out) {
+  bool sendDids(const uint8_t* index, size_t n, uint32_t nowMs, TxFrame& out) {
     if (!active_ || inFlight_) return false;
     reqCount_ = 0;
     if (n == 1 && index[0] < n_ && ch_[index[0]].waiting()) {
@@ -242,10 +242,10 @@ class DidPoller {
   }
 
   // True, filling `out`, when a reply's first frame needs flow control.
-  bool takeFlowControl(CanFrame& out) {
+  bool takeFlowControl(TxFrame& out) {
     if (!flowControl_) return false;
     flowControl_ = false;
-    out = obd2::flowControl(physicalId_);
+    out = flowControl(physicalId_);
     return true;
   }
 

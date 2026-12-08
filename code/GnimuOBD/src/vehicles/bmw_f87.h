@@ -32,8 +32,6 @@ constexpr vehicle::ObdChange kObdChanges[] = {
 constexpr uds::ValueMap kGearMap[] = {{7, -1.0f}};
 
 // Brake pressure (58B7, 1 byte) is left out until its scaling is known.
-// RPM, pedal, throttle and boost every tick (40 ms, 25 Hz); gear and oil
-// pressure every other (80 ms).
 constexpr uds::DidDecoder kDids[] = {
     {.field = F::EngineSpeed, .did = 0x4807, .bytes = 2, .scale = 0.25f, .name = "RPM", .unit = "rpm", .every = 1},
     {.field = F::AcceleratorPedal, .did = 0x480B, .bytes = 2, .scale = 100.0f / 65535.0f, .name = "Pedal",
@@ -52,14 +50,13 @@ constexpr uds::DidDecoder kDids[] = {
 }  // namespace bmw_f87
 
 // BMW F87 (M2, N55 engine): Config.h's Mode 0x01 PIDs but the fast ones,
-// which come over 0x22 from the DME with what Mode 0x01 doesn't have. The DME answers 0x22, and Mode
-// 0x01, only on the OBD functional address (0x7DF -> 0x7E8), with flow
-// control to 0x7E0, at most two DIDs per request. The DIDs and their scaling
-// come from the N55 list:
+// which come over 0x22 from the DME with what Mode 0x01 doesn't have. The
+// DME answers 0x22, and Mode 0x01, only on the OBD functional address (0x7DF
+// -> 0x7E8), with flow control to 0x7E0, at most two DIDs per request. The
+// DIDs and their scaling come from the N55 list:
 // https://thesecretingredient.neocities.org/bmw/dme/n55/
-// 25 frames a second on a 40 ms tick (decided 2026-12-05): RPM, pedal,
-// throttle and boost every tick, two to a request, gear and oil pressure every
-// other: 2-4 requests a tick, about 68 a second, within the DME's 100.
+// 25 frames a second on a 40 ms tick: 2-4 requests a tick, about 68 a
+// second, within the DME's 100.
 constexpr Profile kBmwF87 = {
     .name = "bmw-f87",
     .frameMs = 40,

@@ -30,7 +30,7 @@ struct TickStats {
   uint32_t busiest;  // the most requests one tick has planned
 };
 
-// The one schedule (docs/polling-proposal.md): Mode 0x01 PIDs and 0x22 DIDs
+// The one schedule (docs/architecture.md, Polling): Mode 0x01 PIDs and 0x22 DIDs
 // in one rotation, a tick every tickMs. start() places every channel on
 // its own tick (core/PollSchedule.h); each tick() then plans that tick's
 // requests, and next() sends them one at a time, while neither poller has
@@ -141,7 +141,7 @@ class PollTicks {
   }
 
   // True, filling `out`, when the tick's next request should go now.
-  bool next(uint32_t nowMs, CanFrame& out) {
+  bool next(uint32_t nowMs, TxFrame& out) {
     if (!started_ || obd_.busy() || did_.busy()) return false;
     while (sent_ < count_ && sent_ < c_.maxPerTick) {
       const Request& r = req_[sent_++];

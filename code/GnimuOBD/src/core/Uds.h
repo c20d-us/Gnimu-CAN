@@ -37,7 +37,7 @@ constexpr size_t kMaxReplyBytes = 1 + kMaxDidsPerRequest * (2 + kMaxDidBytes);
 
 // A 0x22 request for `count` DIDs (1 to kMaxDidsPerRequest) to `requestId`:
 // a single frame, padded to 8 bytes.
-inline CanFrame readRequest(const uint16_t* dids, size_t count, uint32_t requestId) {
+inline TxFrame readRequest(const uint16_t* dids, size_t count, uint32_t requestId) {
   if (count > kMaxDidsPerRequest) count = kMaxDidsPerRequest;
   uint8_t params[2 * kMaxDidsPerRequest];
   for (size_t i = 0; i < count; i++) {

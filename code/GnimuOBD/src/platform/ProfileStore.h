@@ -9,7 +9,7 @@
 namespace gnimu {
 
 // The vehicle profile binding, kept in flash across power-offs
-// (docs/polling-proposal.md, Choosing the profile).
+// (docs/architecture.md, Vehicle profiles).
 struct ProfileStore {
   // The saved binding; unbound if there's none, or it can't be read.
   static ProfileBinding load();

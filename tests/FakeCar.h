@@ -4,12 +4,19 @@
 
 #pragma once
 
-// A fake car for the host tests: ECUs that answer VehicleLink's requests as a
-// model says (docs/polling-proposal.md, Car models), and a harness that runs
-// the link against it as App does: the can job every 1 ms, the poll tick every
-// tickMs, discovery once traffic is confirmed.
+// A fake car for the host tests: ECUs that answer the firmware's requests as
+// a model says (docs/architecture.md, Testing), on a bus at 500 kbit/s
+// that it plays as the CAN controller (CanRx and CanTx, core/CanIo.h), and a
+// harness that runs ObdBus against it as App does: the can job every 1 ms,
+// the poll tick every tickMs.
 //
-// As it runs, it checks what every profile must do on every car:
+// As it runs, it checks what the firmware must never do on the bus:
+// - transmit while listen-only, or with no 12V supply;
+// - send a normal (retransmitted) frame at a rate other than the bus's;
+// - a single-shot frame other than the gateway probe's, at its rate;
+// - anything after a probe before the controller is listen-only again;
+//
+// and what every profile must do on every car:
 // - never a request to an ECU still answering the last one;
 // - never more requests in a second than the poller's gap allows (kMaxPerSecond);
 // - never more PIDs or DIDs in a request than the firmware allows;
@@ -31,7 +38,7 @@
 #include <string>
 #include <vector>
 
-#include "../code/GnimuOBD/src/app/VehicleLink.h"
+#include "../code/GnimuOBD/src/app/ObdBus.h"
 
 namespace gnimu {
 namespace fake {
@@ -118,48 +125,92 @@ struct Stats {
   uint32_t flowControls = 0;
   uint32_t strayFlowControls = 0;  // to an address no ECU has
   uint32_t wrongValues = 0;
-  uint32_t found = 0;  // EcuFound
+  uint32_t found = 0;  // VehicleFound
   uint32_t lost = 0;   // VehicleLost
-  uint32_t foundAtMs = kNever;  // the first EcuFound
+  uint32_t probes = 0;           // single-shot frames: gateway probes
+  uint32_t sentListening = 0;    // frames sent while listen-only or stopped
+  uint32_t wrongRateSends = 0;   // normal frames at a rate other than the bus's
+  uint32_t badProbes = 0;        // single-shot frames not at the probe rate, or not a probe
+  uint32_t afterProbeSends = 0;  // frames sent after a probe before listening again
+  uint32_t noSupplyStarts = 0;   // the controller started with no 12V supply
+  uint32_t foundAtMs = kNever;  // the first VehicleFound
 };
 
-class FakeCar : public LinkPort {
+class FakeCar : public CanRx, public CanTx, public LogPort {
  public:
+  static constexpr uint32_t kBusRate = 500000;
+
   explicit FakeCar(std::vector<EcuModel> ecus) : ecus_(std::move(ecus)), state_(ecus_.size()) {
     for (uint32_t& f : freshAt_) f = kNever;
     for (uint32_t& f : didFreshAt_) f = kNever;
   }
 
-  bool send(const CanFrame& f) override {
-    sent_.push_back(f);
-    if (f.len >= 1 && (f.data[0] >> 4) == 3) {
-      flowControl(f);
-      return true;
-    }
-    request(f);
+  // The controller, as the firmware sees it.
+  bool listen(uint32_t bitrate) override {
+    start(bitrate);
+    active_ = false;
+    probing_ = false;
     return true;
   }
+  void stop() override {
+    running_ = active_ = probing_ = false;
+    bitrate_ = 0;
+    inbox_.clear();
+  }
+  bool receive(CanFrame& f) override {
+    if (inbox_.empty()) return false;
+    f = inbox_.front();
+    inbox_.erase(inbox_.begin());
+    return true;
+  }
+  CanStatus status() override {
+    CanStatus c = {};
+    c.running = running_;
+    c.listenOnly = !active_;
+    c.bitrate = bitrate_;
+    c.busErrors = busErrors_;
+    return c;
+  }
+  bool goActive(uint32_t bitrate) override {
+    start(bitrate);
+    active_ = true;
+    return true;
+  }
+  bool send(const TxFrame& tx) override {
+    if (!transmit()) return false;
+    if (bitrate_ != kBusRate) stats.wrongRateSends++;
+    deliverSent(tx);
+    return true;
+  }
+  bool sendSingleShot(const TxFrame& f) override {
+    if (!transmit()) return false;
+    stats.probes++;
+    if (bitrate_ != config::kGatewayProbeBitrate || f.id != obd2::kFunctionalRequestId || f.data[1] != 0x01 ||
+        f.data[2] != 0x00)
+      stats.badProbes++;
+    probing_ = true;
+    // Acknowledged by any node on the bus, at its rate.
+    txOutcome_ = bitrate_ == kBusRate && on(now_) ? TxOutcome::Sent : TxOutcome::Failed;
+    if (txOutcome_ == TxOutcome::Sent) deliverSent(f);
+    return true;
+  }
+  TxOutcome txOutcome() override { return txOutcome_; }
+
   void log(const char* line) override {
     lines.push_back(line);
     if (verbose) printf("%7u  %s\n", static_cast<unsigned>(now_), line);
   }
 
-  // Runs `link` until `untilMs`, as App's can and emit jobs would.
-  void run(VehicleLink& link, const ObdSummary& s, uint32_t untilMs) {
+  // Runs `bus` until `untilMs`, as App's can and poll jobs would.
+  void run(ObdBus& bus, const ObdSummary& s, uint32_t untilMs) {
     while (now_ < untilMs) {
       const uint32_t t = ++now_;
-      deliver(link, t);
-      handle(link.update(t), t);
+      deliver(t);
+      handle(bus.update(t, hasSupply), t);
       polledId_ = s.ecuFound ? s.responseId : 0;
-      if (!confirmed_ && on(t) && t >= confirmAtMs_) {
-        // App's bus search hears the traffic (kCanRateWindowMs) and confirms it.
-        confirmed_ = true;
-        link.restart(t);
-      }
-      if (confirmed_ && link.due(t)) handle(link.discover(t, 500000), t);
-      if (t % link.tickMs() == 0) {
-        link.tick(t);
-        check(link, s, t);
+      if (t % bus.link().tickMs() == 0) {
+        bus.tick(t);
+        check(bus.link(), s, t);
       }
     }
   }
@@ -179,9 +230,16 @@ class FakeCar : public LinkPort {
   }
 
   Stats stats;
+  // Every frame that went on the bus, in order.
+  const std::vector<CanFrame>& sent() const { return sent_; }
   std::vector<std::string> lines;
   std::vector<std::string> problems;  // what wrongValues found, for the failure message
   bool verbose = false;
+  // The car's modules talk on the bus while it's on (a frame every 10 ms).
+  // false: a gatewayed port, silent until a scan tool asks.
+  bool chatters = true;
+  // The board's 12V supply; false: on USB alone.
+  bool hasSupply = true;
 
  private:
   struct Pending {
@@ -205,21 +263,55 @@ class FakeCar : public LinkPort {
     return hi > lo ? lo + (seed_ >> 8) % (hi - lo + 1) : lo;
   }
 
-  void handle(LinkEvent e, uint32_t t) {
-    if (e == LinkEvent::EcuFound) {
+  void start(uint32_t bitrate) {
+    if (!hasSupply) stats.noSupplyStarts++;
+    running_ = true;
+    bitrate_ = bitrate;
+    busErrors_ = 0;
+    inbox_.clear();
+  }
+
+  // A frame may go: the controller is active, and not still on a probe.
+  bool transmit() {
+    if (!running_ || !active_) {
+      stats.sentListening++;
+      return false;
+    }
+    if (probing_) stats.afterProbeSends++;
+    return true;
+  }
+
+  void deliverSent(const CanFrame& f) {
+    sent_.push_back(f);
+    if (f.len >= 1 && (f.data[0] >> 4) == 3) {
+      flowControl(f);
+      return;
+    }
+    request(f);
+  }
+
+  // A frame on the bus: heard if the controller is running at the bus's
+  // rate; at the other rate, a bus error.
+  void hear(const CanFrame& f) {
+    if (!running_) return;
+    if (bitrate_ != kBusRate) {
+      busErrors_++;
+      return;
+    }
+    inbox_.push_back(f);
+  }
+
+  void handle(BusEvent e, uint32_t t) {
+    if (e == BusEvent::VehicleFound) {
       stats.found++;
       if (stats.foundAtMs == kNever) stats.foundAtMs = t;
     }
-    if (e == LinkEvent::VehicleLost) {
-      stats.lost++;
-      // Listening again; once traffic is heard, discovery restarts.
-      confirmed_ = false;
-      confirmAtMs_ = t + config::kCanRateWindowMs;
-    }
+    if (e == BusEvent::VehicleLost) stats.lost++;
   }
 
   // The frames due by `t`, in time order, as the can job's drain would see them.
-  void deliver(VehicleLink& link, uint32_t t) {
+  void deliver(uint32_t t) {
+    if (chatters && on(t) && t % 10 == 0) hear(CanFrame{0x1A0, false, 8, {}});
     for (size_t i = 0; i < state_.size(); i++) {
       EcuState& st = state_[i];
       if (st.waitingFc && t >= st.fcDeadline) st = EcuState{};  // N_Bs: gave up on the flow control
@@ -241,7 +333,7 @@ class FakeCar : public LinkPort {
         }
       }
       if (p.last) st.busy = false;
-      link.onFrame(p.f, t);
+      hear(p.f);
     }
   }
 
@@ -461,11 +553,16 @@ class FakeCar : public LinkPort {
   std::vector<EcuState> state_;
   std::vector<Pending> pending_;
   std::vector<CanFrame> sent_;
+  std::vector<CanFrame> inbox_;  // heard, not yet received
+  bool running_ = false;
+  bool active_ = false;
+  bool probing_ = false;  // a probe went: nothing more until listening again
+  uint32_t bitrate_ = 0;
+  uint32_t busErrors_ = 0;
+  TxOutcome txOutcome_ = TxOutcome::Pending;
   std::vector<uint32_t> times_;  // requests in the last second
   uint32_t now_ = 0;
   uint32_t seed_ = 1;
-  bool confirmed_ = false;
-  uint32_t confirmAtMs_ = config::kCanRateWindowMs;
   uint32_t polledId_ = 0;
   uint32_t freshAt_[VehicleLink::kChannels];
   uint32_t didFreshAt_[config::kDidSlots];
@@ -487,12 +584,23 @@ inline ProfileBinding bind(const char* profile, const std::string& vin) {
 // obd2 everywhere).
 struct Run {
   explicit Run(std::vector<EcuModel> ecus, ProfileBinding b = {})
-      : binding(b), car(std::move(ecus)), link(car, summary, binding) {}
+      : binding(b), car(std::move(ecus)), bus(car, car, car, summary, binding), link(bus.link()) {}
   ObdSummary summary = {};
   ProfileBinding binding;
   FakeCar car;
-  VehicleLink link;
+  ObdBus bus;
+  VehicleLink& link;
 };
+
+// What the firmware must never do on any bus.
+inline void expectBusSafe(const FakeCar& car, const char* name) {
+  const Stats& s = car.stats;
+  if (s.sentListening || s.wrongRateSends || s.badProbes || s.afterProbeSends || s.noSupplyStarts) {
+    printf("%s: sent listening %u, wrong rate %u, bad probes %u, after a probe %u, started with no 12V %u\n", name,
+           s.sentListening, s.wrongRateSends, s.badProbes, s.afterProbeSends, s.noSupplyStarts);
+    assert(false);
+  }
+}
 
 // What every car must get, whatever else happens.
 inline void expectSafe(const Run& r, const char* name) {
@@ -504,6 +612,7 @@ inline void expectSafe(const Run& r, const char* name) {
            name, s.busyRequests, s.maxPerSecond, s.tooManyPids, s.tooManyDids, s.strayFlowControls, s.wrongValues);
     assert(false);
   }
+  expectBusSafe(r.car, name);
 }
 
 // Each channel fresh within `ms` of the ECU being found, but those the ECU

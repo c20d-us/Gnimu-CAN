@@ -5,7 +5,7 @@
 #pragma once
 
 // A vehicle profile: everything that differs from car to car
-// (docs/polling-proposal.md, Writing profiles). The defaults are the generic
+// (docs/architecture.md, Vehicle profiles). The defaults are the generic
 // profile, obd2; a profile states only what differs, naming its fields:
 //
 //   constexpr Profile kBmwF87 = {.name = "bmw-f87", .makers = kMakers, ...};

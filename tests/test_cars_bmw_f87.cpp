@@ -24,7 +24,7 @@ size_t didIndex(uint16_t did) {
 // DID alone, then two to a request on the one schedule.
 void testM2() {
   Run r(m2(), bind("bmw-f87", kM2Vin));
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "M2, bmw-f87");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   assert(r.car.logged("Vehicle profile: bmw-f87 (VIN matches)"));
@@ -73,7 +73,7 @@ void testM2() {
   // Reverse (7) reads -1.
   const size_t gear = didIndex(0x5881);
   Run reverse(m2(), bind("bmw-f87", kM2Vin));
-  reverse.car.run(reverse.link, reverse.summary, 9500);  // 8-10 s: the model's reverse
+  reverse.car.run(reverse.bus, reverse.summary, 9500);  // 8-10 s: the model's reverse
   assert(reverse.summary.dids[gear].fresh && reverse.summary.dids[gear].value == -1.0f);
 }
 
@@ -83,7 +83,7 @@ void testM2() {
 // the start as the profile's ECU entry says.
 void testOnOtherCar() {
   Run r({plainEngine()}, bind("bmw-f87", kPlainVin));
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "plain engine, bmw-f87");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0);
   assert(r.summary.requestId == 0x7DF && r.summary.bundles.active);
@@ -101,7 +101,7 @@ void testOnOtherCar() {
 // the rest of Mode 0x01 carries on.
 void testOnSantaCruz() {
   Run r(santaCruz(), bind("bmw-f87", kSantaCruzVin));
-  r.car.run(r.link, r.summary, 30000);
+  r.car.run(r.bus, r.summary, 30000);
   expectSafe(r, "Santa Cruz, bmw-f87");
   assert(r.car.stats.found == 1 && r.car.stats.lost == 0 && r.summary.bundles.active);
   assert(strcmp(r.summary.profile, "bmw-f87") == 0);
@@ -114,14 +114,14 @@ void testOnSantaCruz() {
 // voltage. (The multi-PID fall back's check reads RPM the same way.)
 void testActivityFromDidRpm() {
   Run r(m2(15000), bind("bmw-f87", kM2Vin));
-  r.car.run(r.link, r.summary, 14000);
+  r.car.run(r.bus, r.summary, 14000);
   expectSafe(r, "M2, engine running");
   assert(r.car.logged("Polling: a tick every 40 ms") && r.summary.bundles.active);
   float rpm = 0;
   bool fresh = r.link.rpmFresh(rpm);
   assert(vehicleActivity(fresh, rpm, config::kEngineRunningMinRpm, SupplyLevel::Parked) ==
          VehicleActivity::EngineRunning);
-  r.car.run(r.link, r.summary, 16000);
+  r.car.run(r.bus, r.summary, 16000);
   expectSafe(r, "M2, engine stopped");
   fresh = r.link.rpmFresh(rpm);
   assert(fresh && rpm == 0.0f);
@@ -132,7 +132,7 @@ void testActivityFromDidRpm() {
 // Bound to the M2, in another car: obd2, and no 0x22 request at all.
 void testOtherVin() {
   Run r({plainEngine()}, bind("bmw-f87", kM2Vin));
-  r.car.run(r.link, r.summary, 20000);
+  r.car.run(r.bus, r.summary, 20000);
   expectSafe(r, "plain engine, bound to the M2");
   assert(r.car.logged("Vehicle profile: obd2 (VIN differs, bound to bmw-f87)"));
   assert(r.summary.profileReason == SessionReason::OtherVin && strcmp(r.summary.profile, "obd2") == 0);
@@ -148,7 +148,7 @@ void testNoVin() {
   std::vector<EcuModel> ecus = m2();
   ecus[0].vin = "";
   Run r(ecus, bind("bmw-f87", kM2Vin));
-  r.car.run(r.link, r.summary, 20000);
+  r.car.run(r.bus, r.summary, 20000);
   expectSafe(r, "M2 without a VIN");
   assert(r.car.logged("OBD: no VIN from 0x7E8 (asked 3 times)"));
   assert(r.car.stats.vinRequests == config::kVinAttempts);
@@ -164,7 +164,7 @@ void testVinLostOnce() {
   std::vector<EcuModel> ecus = m2();
   ecus[0].vinIgnored = 1;
   Run r(ecus, bind("bmw-f87", kM2Vin));
-  r.car.run(r.link, r.summary, 20000);
+  r.car.run(r.bus, r.summary, 20000);
   expectSafe(r, "M2, first VIN reply lost");
   assert(r.car.stats.vinRequests == 2);
   assert(r.summary.profileReason == SessionReason::Match);
@@ -187,7 +187,7 @@ void testEveryProfileOnEveryCar() {
     for (const auto& car : cars) {
       const ProfileBinding b = p == &vehicle::kObd2 ? ProfileBinding{} : bind(p->name, car.second[0].vin);
       Run r(car.second, b);
-      r.car.run(r.link, r.summary, 20000);
+      r.car.run(r.bus, r.summary, 20000);
       char name[64];
       snprintf(name, sizeof(name), "%s, %s", car.first, p->name);
       expectSafe(r, name);

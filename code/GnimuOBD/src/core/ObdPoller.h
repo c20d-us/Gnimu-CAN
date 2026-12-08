@@ -220,7 +220,7 @@ class ObdPoller {
   // confirming, the check channel alone, whatever was asked. Channels no
   // longer on the schedule are left out. False if there's nothing to send,
   // or a request is in flight.
-  bool sendChannels(const uint8_t* index, size_t n, uint32_t nowMs, CanFrame& out) {
+  bool sendChannels(const uint8_t* index, size_t n, uint32_t nowMs, TxFrame& out) {
     if (!scheduled_ || inFlight_ || checkAnswered_) return false;
     if (confirming_) {
       const size_t c = checkPick();
@@ -263,7 +263,7 @@ class ObdPoller {
   bool confirming() const { return confirming_ && !checkAnswered_; }
 
   // True, filling `out`, when a request should go now.
-  bool next(uint32_t nowMs, CanFrame& out) {
+  bool next(uint32_t nowMs, TxFrame& out) {
     if (scheduled_ || inFlight_ || nowMs - lastSentMs_ < c_.minGapMs) return false;
     if (nextBitmap_ != 0) return send(N, nextBitmap_, nowMs, out);
     size_t best = N;
@@ -433,10 +433,10 @@ class ObdPoller {
   // True, filling `out`, when a reply's first frame needs flow control sent
   // back to the ECU: to its physical address, as ISO 15765-4 requires, even
   // when the request went to everyone.
-  bool takeFlowControl(CanFrame& out) {
+  bool takeFlowControl(TxFrame& out) {
     if (!flowControl_) return false;
     flowControl_ = false;
-    out = obd2::flowControl(requestId_);
+    out = flowControl(requestId_);
     return true;
   }
   // The channel asked for alone before falling back (RPM): its value says
@@ -480,7 +480,7 @@ class ObdPoller {
     return N;
   }
 
-  bool send(size_t index, uint8_t pid, uint32_t nowMs, CanFrame& out) {
+  bool send(size_t index, uint8_t pid, uint32_t nowMs, TxFrame& out) {
     out = obd2::mode01Request(pid, sendId());
     rx_.reset();
     flowControl_ = false;

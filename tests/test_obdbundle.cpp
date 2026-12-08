@@ -62,7 +62,7 @@ static void testFrames() {
   const CanFrame r = obd2::mode01Request(pids, 3, 0x7DF);
   const uint8_t want[8] = {0x04, 0x01, 0x0C, 0x11, 0x0D, 0x55, 0x55, 0x55};
   assert(r.id == 0x7DF && r.len == 8 && memcmp(r.data, want, 8) == 0);
-  const CanFrame fc = obd2::flowControl(0x7E0);
+  const CanFrame fc = flowControl(0x7E0);
   const uint8_t wantFc[8] = {0x30, 0x00, 0x00, 0x55, 0x55, 0x55, 0x55, 0x55};
   assert(fc.id == 0x7E0 && memcmp(fc.data, wantFc, 8) == 0);
 }
@@ -265,7 +265,7 @@ static bool asks(const CanFrame& req, uint8_t pid) {
 static void deliver(ObdPoller<5>& p, const CanFrame* f, size_t n, uint32_t now, uint32_t fcId = 0x7E0) {
   for (size_t i = 0; i < n; i++) {
     p.onFrame(f[i], now);
-    CanFrame fc;
+    TxFrame fc;
     const bool asked = p.takeFlowControl(fc);
     assert(asked == (i == 0 && n > 1));
     if (asked) assert(fc.id == fcId && fc.data[0] == 0x30);
@@ -276,7 +276,7 @@ static void deliver(ObdPoller<5>& p, const CanFrame* f, size_t n, uint32_t now, 
 // ECU has answered: the next request is multi-PID.
 static void startBundled(ObdPoller<5>& p, uint32_t now, bool askEveryone = false) {
   p.start(0x7E0, kSupport | 1u, now - 20, askEveryone);
-  CanFrame req;
+  TxFrame req;
   assert(p.next(now - 20, req) && req.data[0] == 2 && req.data[2] == 0x20);
   p.onFrame(bitmapReply(0x20, kSupport20), now - 15);
   assert(p.supportKnown());
@@ -296,7 +296,7 @@ struct Ticked {
 // One tick, then whatever request it lets go. The schedule starts at the
 // first tick once support is known, and again in a new session.
 template <size_t N>
-static bool tickNext(Ticked<N>& tk, uint32_t now, CanFrame& req) {
+static bool tickNext(Ticked<N>& tk, uint32_t now, TxFrame& req) {
   if (!tk.p.scheduled()) tk.t.stop();
   if (!tk.t.started() && tk.p.ready()) tk.busiest = tk.t.start();
   tk.t.tick(now);
@@ -308,7 +308,7 @@ static void testBundledRequests() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, now, req));
   assert(tk.t.started() && p.bundleStats().active && tk.busiest == 1);
   assert(tk.t.every(RequestKind::Mode01, 0) == 1 && tk.t.every(RequestKind::Mode01, 2) == 5 &&
@@ -351,7 +351,7 @@ static void testFlowControlToThePhysicalAddress() {
   ObdPoller<5> p(kFive, kBundled);
   Ticked<5> tk(p, 6);
   startBundled(p, 1000, true);
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, 1000, req) && req.id == 0x7DF);
   CanFrame f[4];
   const size_t n = answer(req, f);
@@ -364,7 +364,7 @@ static void testLeftOut() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   CanFrame f[4];
   // Throttle left out of three replies: it alone counts timeouts, and stops
   // answering, but keeps its turns; multi-PID polling is fine.
@@ -387,7 +387,7 @@ static void testFallBack() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   CanFrame f[4];
   // Two timeouts, then a good reply: the count starts over.
   for (int i = 0; i < 2; i++) {
@@ -435,7 +435,7 @@ static void testBusyIsNotAFailure() {
   ObdPoller<5> p(kFive, kBundled);
   Ticked<5> tk(p, 6);
   startBundled(p, 1000);
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, 1000, req));
   const uint8_t busy[] = {3, 0x7F, 0x01, 0x21};
   p.onFrame(frameOf(0x7E8, busy, 4), 1003);
@@ -457,12 +457,12 @@ static const PollChannelConfig kFiveFast[] = {
 // A reply's first frame, then nothing: the flow control didn't get through.
 static void stallAfterFirst(Ticked<5>& tk, uint32_t& now) {
   ObdPoller<5>& p = tk.p;
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, now, req) && req.data[0] == 6);
   CanFrame f[4];
   assert(answer(req, f) == 2);
   p.onFrame(f[0], now + 5);
-  CanFrame fc;
+  TxFrame fc;
   assert(p.takeFlowControl(fc) && fc.id == 0x7E0);
   p.checkTimeout(now + 50);
   now += 60;
@@ -479,7 +479,7 @@ static void testNothingAfterFlowControl() {
   startBundled(p, now, true);
   for (int i = 0; i < 3; i++) stallAfterFirst(tk, now);
   assert(!p.takeFellBack());
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
@@ -500,7 +500,7 @@ static void testMixedFailuresEngineStopped() {
   uint32_t now = 1000;
   startBundled(p, now);
   stallAfterFirst(tk, now);
-  CanFrame req;
+  TxFrame req;
   for (int i = 0; i < 2; i++) {
     assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
@@ -525,14 +525,14 @@ static void testLostPartWayIsATimeout() {
   uint32_t now = 1000;
   startBundled(p, now);
   for (int i = 0; i < 3; i++) {
-    CanFrame req;
+    TxFrame req;
     assert(tickNext(tk, now, req));
     // A 19-byte reply: three frames, the last never sent.
     uint8_t payload[19] = {0x41, 0x0C, 0x1A, 0xF8, 0x11, 0x40, 0x0D, 0x40, 0x2F, 0x40, 0x05, 0x40};
     CanFrame f[4];
     assert(framesFor(0x7E8, payload, sizeof(payload), f) == 3);
     p.onFrame(f[0], now + 3);
-    CanFrame fc;
+    TxFrame fc;
     assert(p.takeFlowControl(fc));
     p.onFrame(f[1], now + 4);
     p.checkTimeout(now + 50);
@@ -542,7 +542,7 @@ static void testLostPartWayIsATimeout() {
   // goes until the caller says whether the engine runs. Running: the ECU
   // is there and doesn't take multi-PID requests.
   assert(!p.takeFellBack());
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, now, req) && req.data[0] == 2 && req.data[2] == 0x0C);
   const uint8_t rpm[] = {4, 0x41, 0x0C, 0x1A, 0xF8};
   p.onFrame(frameOf(0x7E8, rpm, 5), now + 5);
@@ -568,7 +568,7 @@ static void testEngineStoppedKeepsMultiPid() {
   p.setCheckChannel(1);  // asks for Throttle alone, say
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   for (int i = 0; i < 3; i++) {
     assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
@@ -598,7 +598,7 @@ static void testCarGoingQuietKeepsMultiPid() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   for (int i = 0; i < 3; i++) {
     assert(tickNext(tk, now, req) && req.data[0] > 2);
     p.checkTimeout(now + 50);
@@ -630,7 +630,7 @@ static void testBusyConfirmsTheEcu() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   for (int i = 0; i < 3; i++) {
     assert(tickNext(tk, now, req));
     p.checkTimeout(now + 50);
@@ -652,7 +652,7 @@ static void testNewSessionWithARequestInFlight() {
   Ticked<5> tk(p, 6);
   uint32_t now = 1000;
   startBundled(p, now);
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, now, req) && req.data[0] > 2);  // in flight, never answered
   now += 3000;
   startBundled(p, now);
@@ -669,7 +669,7 @@ static void testOnePidOnly() {
   ObdPoller<5> p(kFive, one);
   Ticked<5> tk(p, 1);
   p.start(0x7E0, kSupport | 1u, 1000);
-  CanFrame req;
+  TxFrame req;
   assert(tickNext(tk, 1000, req));
   p.onFrame(bitmapReply(0x20, kSupport20), 1005);
   for (uint32_t now = 1020; now < 1400; now += 20) {

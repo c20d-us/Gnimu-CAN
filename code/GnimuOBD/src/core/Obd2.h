@@ -25,7 +25,7 @@ constexpr uint8_t kPadByte = kRequestPadByte;  // ISO 15765-4's recommended padd
 // A Mode 0x01 request for `pid` to `requestId` (the functional 0x7DF, or an
 // ECU's physical ID once one is known): an ISO-TP single frame of length 2,
 // padded to 8 bytes.
-inline CanFrame mode01Request(uint8_t pid, uint32_t requestId = kFunctionalRequestId) {
+inline TxFrame mode01Request(uint8_t pid, uint32_t requestId = kFunctionalRequestId) {
   return readOnlyRequest<kModeCurrentData>(requestId, &pid, 1);
 }
 
@@ -35,17 +35,9 @@ constexpr size_t kMaxPidsPerRequest = 6;
 // A Mode 0x01 request for `count` PIDs at once (1 to kMaxPidsPerRequest): a
 // single frame, padded to 8 bytes. The reply carries each supported PID with
 // its data, in any order (splitMode01Reply).
-inline CanFrame mode01Request(const uint8_t* pids, size_t count, uint32_t requestId) {
+inline TxFrame mode01Request(const uint8_t* pids, size_t count, uint32_t requestId) {
   if (count > kMaxPidsPerRequest) count = kMaxPidsPerRequest;
   return readOnlyRequest<kModeCurrentData>(requestId, pids, count);
-}
-
-// The ISO-TP flow control a receiver sends to `id` after a first frame:
-// continue, send the rest with no limit on the block size, no gap between
-// frames.
-inline CanFrame flowControl(uint32_t id) {
-  CanFrame f = {id, false, 8, {0x30, 0x00, 0x00, kPadByte, kPadByte, kPadByte, kPadByte, kPadByte}};
-  return f;
 }
 
 // Splits a reply to a request for several PIDs: its payload is 0x41, then
