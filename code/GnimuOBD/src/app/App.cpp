@@ -35,9 +35,6 @@ namespace frame = gnimu_frame::v1;
 
 uint32_t nowMs() { return static_cast<uint32_t>(PlatformClock::nowUs() / 1000); }
 
-// Gnimu-OBD fills the vehicle and power blocks of the Gnimu protocol frame.
-constexpr uint8_t kCapabilities = frame::kCapVehicle | frame::kCapPower;
-
 void logSupply(Console& console, const SupplyStatus& s) {
   const CentiVolts v = centiVolts(s.volts);
   console.log("Supply: %lu.%02luV, %s", v.whole, v.hundredths, supplyLevelName(s.level));
@@ -241,8 +238,7 @@ void App::emitJob() { sendFrame(); }
 void App::sendFrame() {
   if (!ble_.connected()) return;
   frame::Encoder enc;
-  enc.begin(static_cast<int32_t>(nowMs() & 0x7FFFFFFF), sequence_++, kCapabilities,
-            frameStateCode(machine_.state()));
+  enc.begin(static_cast<int32_t>(nowMs() & 0x7FFFFFFF), sequence_++, frameStateCode(machine_.state()));
   const SupplyStatus& s = supply_.status();
   if (s.valid) enc.set(frame::Field::SupplyVoltage, s.volts);
   bus_.link().encode(enc);

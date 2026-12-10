@@ -376,9 +376,9 @@ size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
       {"dids", dids, true},
   };
   // The commands the BLE Console accepts: the report-only ones, and a number
-  // for status lines.
+  // for status lines ("20", as the protocol lists one).
   return formatDeviceInfoJson(buf, cap, buildInfo(), cfg, sizeof(cfg) / sizeof(cfg[0]),
-                              "[\"D\",\"E\",\"V\",\"P\",\"PROFILE\",\"n\"]");
+                              "[\"D\",\"E\",\"E 10\",\"V\",\"P\",\"PROFILE\",\"20\"]");
 }
 
 const vehicle::Profile& Diagnostics::boundProfile() const {
