@@ -24,8 +24,7 @@ struct FillMask {
 };
 
 // The Schema characteristic (Gnimu protocol, docs/frame.md): spec version,
-// product, frame rate, and a fill mask per block the device fills. Aux fields
-// get an "aux" object once a vehicle profile defines one.
+// product, frame rate, and a fill mask per block the device fills.
 inline size_t formatSchemaJson(char* buf, size_t cap, uint8_t specVersion, const char* product,
                                uint32_t rateHz, const FillMask* fills, size_t fillCount) {
   detail::Out o{buf, cap, 0};

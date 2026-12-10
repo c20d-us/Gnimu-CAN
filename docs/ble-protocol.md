@@ -31,27 +31,27 @@ It also provides the standard Device Information Service (`0x180A`):
 
 ## What Gnimu-OBD fills
 
-Capabilities **12** (vehicle and power). Every field not listed here is sent as 0 with its valid bit clear; the GNSS and IMU blocks' masks are 0.
+It fills the vehicle and power blocks. Every field not listed here is sent as 0, including the whole GNSS and IMU blocks.
 
-| Frame field | Block, bit | Offset | Source | Polled every | Valid when answered within |
+| Frame field | Block, bit | Offset | Source | Polled every | Sent when answered within |
 |---|---|---|---|---|---|
-| Header | — | 0–7 | Device time, sequence, capabilities, state | — | Always valid |
-| Engine speed | vehicle, 0 | 75 | OBD-II PID `0x0C`; `bmw-f87`: UDS 0x22 DID `4807` | 50 ms; `bmw-f87` 40 ms | 1 s |
-| Throttle position | vehicle, 1 | 77 | `0x11`; `bmw-f87`: `4600`, the opening, 0 % closed | 50 ms; `bmw-f87` 40 ms | 1 s |
-| Accelerator pedal position | vehicle, 2 | 79 | `0x49`; `bmw-f87`: `480B`, travel, 0 % at rest | 50 ms; `bmw-f87` 40 ms | 1 s |
-| Vehicle speed | vehicle, 3 | 81 | `0x0D` | 100 ms; `bmw-f87` 200 ms | 1 s |
-| Coolant temperature | vehicle, 4 | 83 | `0x05`, or `0x67` when the car lists only that (the Santa Cruz) | 1 s | 3 s |
-| Intake air temperature | vehicle, 5 | 85 | `0x0F` | 1 s | 3 s |
-| Ambient air temperature | vehicle, 6 | 87 | `0x46` | 5 s | 15 s |
-| Oil temperature | vehicle, 7 | 89 | `0x5C` | 1 s | 3 s |
-| Charge air cooler temperature | vehicle, 9 | 93 | `0x77` | 1 s | 3 s |
-| Boost pressure | vehicle, 11 | 97 | `0x0B` (intake manifold pressure) minus `0x33` (barometric pressure); `bmw-f87`: `4205` (boost pressure, absolute) minus `0x33` | 100 ms; `bmw-f87` 40 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
-| Fuel level | vehicle, 12 | 99 | `0x2F` | 5 s | 15 s |
-| Oil pressure | vehicle, 10 | 95 | `bmw-f87` only: `586F` (absolute) minus `0x33` | 80 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
-| Gear | vehicle, 24 | 120 | `bmw-f87` only: `5881`: 0 neutral, 1–6, −1 reverse | 80 ms | 1 s |
-| Supply voltage | power, 0 | 134 | The supply ADC, through the carrier's ÷11 divider | — | Always, once the first reading is taken |
+| Header | — | 0–5 | Device time, sequence, state | — | Always |
+| Engine speed | vehicle, 0 | 64 | OBD-II PID `0x0C`; `bmw-f87`: UDS 0x22 DID `4807` | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Throttle position | vehicle, 1 | 66 | `0x11`; `bmw-f87`: `4600`, the opening, 0 % closed | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Accelerator pedal position | vehicle, 2 | 68 | `0x49`; `bmw-f87`: `480B`, travel, 0 % at rest | 50 ms; `bmw-f87` 40 ms | 1 s |
+| Vehicle speed | vehicle, 3 | 70 | `0x0D` | 100 ms; `bmw-f87` 200 ms | 1 s |
+| Coolant temperature | vehicle, 4 | 72 | `0x05`, or `0x67` when the car lists only that (the Santa Cruz) | 1 s | 3 s |
+| Intake air temperature | vehicle, 5 | 74 | `0x0F` | 1 s | 3 s |
+| Ambient air temperature | vehicle, 6 | 76 | `0x46` | 5 s | 15 s |
+| Oil temperature | vehicle, 7 | 78 | `0x5C` | 1 s | 3 s |
+| Charge air cooler temperature | vehicle, 9 | 82 | `0x77` | 1 s | 3 s |
+| Boost pressure | vehicle, 11 | 86 | `0x0B` (intake manifold pressure) minus `0x33` (barometric pressure); `bmw-f87`: `4205` (boost pressure, absolute) minus `0x33` | 100 ms; `bmw-f87` 40 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
+| Fuel level | vehicle, 12 | 88 | `0x2F` | 5 s | 15 s |
+| Oil pressure | vehicle, 10 | 84 | `bmw-f87` only: `586F` (absolute) minus `0x33` | 80 ms (`0x33` every 5 s) | 1 s, with `0x33` within 15 s |
+| Gear | vehicle, 24 | 109 | `bmw-f87` only: `5881`: 0 neutral, 1–6, −1 reverse | 80 ms | 1 s |
+| Supply voltage | power, 0 | 111 | The supply ADC, through the carrier's ÷11 divider | — | Always, once the first reading is taken |
 
-The `bmw-f87` sources are the M2's DME through its [vehicle profile](architecture.md#vehicle-profiles), once it's bound to the car: the DME refreshes them at 50–100 Hz over 0x22, against 5 Hz over Mode 0x01; each DID is asked for alone before it's polled, and one the DME doesn't answer stays invalid, asked for again every 5 s (`UDS: DID 5881 Gear unanswered - asking for it alone every 5 s`). Boost from `4205` isn't yet checked under load, nor pedal and throttle with the pedal held. A field is polled only if the car's support bitmaps list its PID; one the car doesn't support stays invalid, and the log says so at the start of each session (`OBD: PID 5C Oil temp not supported - not polled`). Of the two cars tested, the M2 supports all of these but charge air cooler temperature, and the Santa Cruz all but oil and charge air cooler temperature. The periods are `obd2`'s, on its 50 ms tick; on `bmw-f87`'s 40 ms tick the other Mode 0x01 periods scale with it (1 s becomes 800 ms, valid within 2.4 s; 5 s becomes 4 s, within 12 s). A value is valid while it's fresh: answered within three of its poll periods, and never less than a second (`kStalePeriods`, `kChannelStaleMs`). The polling itself, several PIDs per request, is in [architecture.md](architecture.md#polling).
+The `bmw-f87` sources are the M2's DME through its [vehicle profile](architecture.md#vehicle-profiles), once it's bound to the car: the DME refreshes them at 50–100 Hz over 0x22, against 5 Hz over Mode 0x01; each DID is asked for alone before it's polled, and one the DME doesn't answer is sent as 0, asked for again every 5 s (`UDS: DID 5881 Gear unanswered - asking for it alone every 5 s`). Boost from `4205` isn't yet checked under load, nor pedal and throttle with the pedal held. A field is polled only if the car's support bitmaps list its PID; one the car doesn't support is sent as 0, and the log says so at the start of each session (`OBD: PID 5C Oil temp not supported - not polled`). Of the two cars tested, the M2 supports all of these but charge air cooler temperature, and the Santa Cruz all but oil and charge air cooler temperature. The periods are `obd2`'s, on its 50 ms tick; on `bmw-f87`'s 40 ms tick the other Mode 0x01 periods scale with it (1 s becomes 800 ms, sent when answered within 2.4 s; 5 s becomes 4 s, within 12 s). A value is sent while it's fresh: answered within three of its poll periods, and never less than a second (`kStalePeriods`, `kChannelStaleMs`). The polling itself, several PIDs per request, is in [architecture.md](architecture.md#polling).
 
 More vehicle fields come as the firmware polls more PIDs, or reads them some other way. Each new one fills its existing frame field, so the frame and any app setup already made don't change.
 
@@ -59,7 +59,7 @@ More vehicle fields come as the firmware polls more PIDs, or reads them some oth
 
 ## Rate
 
-Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate while a client is subscribed: one frame every `frameMs` of the bound vehicle profile, 50 ms (20 Hz) for `obd2` and 40 ms (25 Hz) for `bmw-f87`, the rate the schema's `r` and Device info's `emit_hz` give. Each frame has every field's latest value. Frames run on their own clock, apart from the requests, so a value's age in a frame varies by up to one of its poll periods (see [The rates](architecture.md#the-rates)).
+Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#data-rate) it sends at a fixed rate while a client is subscribed: one frame every `frameMs` of the bound vehicle profile, 50 ms (20 Hz) for `obd2` and 40 ms (25 Hz) for `bmw-f87`, the rate the schema's `r` and Device info's `emit_hz` give. Each frame has every field's latest value. Frames run on their own clock, apart from the requests, so a value's age in a frame varies by up to one of its poll periods (see [The rates](architecture.md#the-rates)).
 
 AutoXDL accepts frames at whatever rate the device sends them and aligns the values to its GNSS source's cadence, with each recorded row carrying the latest value.
 
@@ -69,15 +69,15 @@ In **Settings → Custom Sensor**:
 
 - **Service UUID:** `9074beb4-2f1a-4b5f-9818-fe2d2277ef05`
 - **Notify UUID:** `0752d3c3-ceaf-462f-a944-bcc06c57284b`
-- **Packet length:** **140**. Any other value and the app drops every frame.
+- **Packet length:** **115**. Any other value and the app drops every frame.
 
 Add channels. Up to four are allowed in the current version of AutoXDL.
 
 | Name | Type | Byte offset | Scale |
 |---|---|---|---|
-| RPM | int16 | 75 | 1 |
-| Throttle (%) | int16 | 77 | 10 |
-| Supply (V) | uint16 | 134 | 100 |
+| RPM | int16 | 64 | 1 |
+| Throttle (%) | int16 | 66 | 10 |
+| Supply (V) | uint16 | 111 | 100 |
 | Device time (ms) | int32 | 0 | 1 |
 
 Device time is optional, but worth recording: it lets a log be re-timed afterwards from the device's own clock. Any other field above can take one of the four places instead, with its offset and scale from the `P` output below.
@@ -88,22 +88,22 @@ The console's `P` command prints the same setup, laid out like the app's form:
 Gnimu-OBD Protocol
   Service         9074beb4-2f1a-4b5f-9818-fe2d2277ef05
   Notify          0752d3c3-ceaf-462f-a944-bcc06c57284b
-  Packet length   140
+  Packet length   115
 
   Name                Type    Offset  Scale
   Device time (ms)    int32        0      1
-  RPM                 int16       75      1
-  Throttle (%)        int16       77     10
-  Pedal (%)           int16       79     10
-  Speed (km/h)        int16       81     10
-  Coolant (°C)        int16       83     10
-  Intake air (°C)     int16       85     10
-  Ambient (°C)        int16       87     10
-  Oil temp (°C)       int16       89     10
-  CAC temp (°C)       int16       93     10
-  Boost (kPa)         int16       97     10
-  Fuel (%)            uint8       99      1
-  Supply voltage (V)  uint16     134    100
+  RPM                 int16       64      1
+  Throttle (%)        int16       66     10
+  Pedal (%)           int16       68     10
+  Speed (km/h)        int16       70     10
+  Coolant (°C)        int16       72     10
+  Intake air (°C)     int16       74     10
+  Ambient (°C)        int16       76     10
+  Oil temp (°C)       int16       78     10
+  CAC temp (°C)       int16       82     10
+  Boost (kPa)         int16       86     10
+  Fuel (%)            uint8       88      1
+  Supply voltage (V)  uint16     111    100
 ```
 
 ## Schema
@@ -114,7 +114,7 @@ The schema characteristic returns what the device fills, as defined by the frame
 {"v":1,"d":"Gnimu-OBD","r":20,"fill":{"vehicle":6911,"power":1}}
 ```
 
-`vehicle` 6911 is bits 0–7, 9, 11 and 12: every field `obd2` can fill. With a profile bound it also has the profile's fields (gear and oil pressure for `bmw-f87`), since either may run. It's fixed from boot by the binding, not by what the car supports; a field the car doesn't answer is sent with its valid bit clear.
+`vehicle` 6911 is bits 0–7, 9, 11 and 12: every field `obd2` can fill. With a profile bound it also has the profile's fields (gear and oil pressure for `bmw-f87`), since either may run. It's fixed from boot by the binding, not by what the car supports; a field the car doesn't answer is sent as 0.
 
 ## Device info
 
@@ -132,12 +132,12 @@ The device info characteristic returns the build and current settings, in the [f
 | `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 0x01 PIDs the bound profile polls, from `kObdPolls` with its changes: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
 | `dids` | `""` | The bound vehicle profile's UDS 0x22 DIDs: empty for `obd2`, `"4807,480B,4600,4205,5881,586F"` for `bmw-f87`, whose `pids` then leave out `0C`, `11`, `49` and `0B` |
 
-It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","V","P","PROFILE","n"]`.
+It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","E 10","V","P","PROFILE","20"]`.
 
 ```json
 {"v":1,"build":{"rev":"7f7efe5f4d6a","utc":"2026-10-30T17:27:43Z","target":"esp32c6"},
  "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":20,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F","dids":""},
- "console":["D","E","V","P","PROFILE","n"]}
+ "console":["D","E","E 10","V","P","PROFILE","20"]}
 ```
 
 The `V` console command prints the same settings, as text.

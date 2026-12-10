@@ -90,11 +90,11 @@ Two clocks, one each ([The rates](#the-rates)):
 - The **frames** (the `emit` job) go at the bound vehicle profile's rate, `frameMs`. Each is one packet with every field's latest value, if a client is subscribed. Nothing about polling moves them.
 - The **tick** (the `poll` job) runs every `tickMs` of the bound vehicle profile, and plans that tick's requests on the one poll schedule, Mode 0x01 and the profile's 0x22 together, for the `can` job to send. Neither job waits on the bus.
 - The **poller** runs whenever an ECU answers, whether or not an app is connected, so the latest values are already there when one subscribes. Replies are stored as they arrive.
-- The frame's valid mask says which fields hold a value. The poller also keeps each channel's request, reply and timeout counts for console diagnostics.
+- The poller keeps each channel's request, reply and timeout counts for console diagnostics.
 
 ### The rates
 
-Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) Frames and requests each have their own clock:
+Gnimu-OBD has no GNSS, so under the protocol's [rate rule](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#data-rate) it sends at a fixed rate of its own, and the app aligns its data to the app's GNSS source. (A device with GNSS sends one frame per GNSS solution instead.) Frames and requests each have their own clock:
 
 - **Frames:** every `frameMs` of the bound [vehicle profile](#vehicle-profiles) (the `emit` job): 50 ms (20 Hz) for `obd2`, 40 ms (25 Hz) for `bmw-f87`. It's the bound profile's from boot, in any car, since the schema and Device info, read when an app connects, give it. Each frame has every field's latest value, valid while fresh. The header's device time is when it was sent.
 - **Requests:** the tick, every `tickMs` of the bound profile (the `poll` job): 50 ms for `obd2`, 40 ms for `bmw-f87`, the same as their frames. Like `frameMs`, it's the bound profile's from boot, so a car that falls back to `obd2` under a `bmw-f87` binding is polled on a 40 ms tick. Each tick plans the requests for the channels whose turn it is, Mode 0x01 PIDs and 0x22 DIDs alike ([Polling](#polling)), and the `can` job sends them one at a time, each within a millisecond of the last reply, at most `maxRequestsPerTick(tickMs)` a tick, `kMaxObdRequestsPerSec` over the tick (5 on 50 ms, 4 on 40 ms).
@@ -107,7 +107,7 @@ The two run side by side, not in step. So a frame no longer carries exactly one 
 What limits the rates:
 
 - **A tick's requests have to fit in it.** Replies of two CAN frames take about 19 ms on the Santa Cruz, and up to 26 ms; the M2 answers in about 10 ms. The busiest tick is 1 request on `obd2` and 4 on `bmw-f87`; in the M2 model about 1.4% of its ticks are late (the car's own figures are in the [polling plan's step 6 notes](polling-proposal.md#step-6s-notes)).
-- **The BLE connection.** One 140-byte frame is one notification. The phone checks for them every 15–30 ms and takes several per check. At 30 Hz no frame failed to send in any car run. A profile's `frameMs` is 20 ms (50 Hz) at the shortest.
+- **The BLE connection.** One 115-byte frame is one notification. The phone checks for them every 15–30 ms and takes several per check. At 30 Hz no frame failed to send in any car run. A profile's `frameMs` is 20 ms (50 Hz) at the shortest.
 
 How old a value is when the app records it: its age in the frame (above), the wait for the phone's next BLE check (15–30 ms), and the app's alignment to its GNSS. Running above the GNSS rate means every GNSS interval gets a new frame: the device's clock and the GNSS receiver's aren't synchronised, and at the same nominal rate they would drift past each other, now and then leaving an interval with no new frame.
 
@@ -190,7 +190,7 @@ How each PID decodes is fixed by SAE J1979 and lives in `core/Obd2Pids.h`, not i
 
 **Support.** The PID `0x00` reply covers PIDs `0x01`–`0x20`. Before polling, the poller reads every later support bitmap the ECU has (`0x20`, `0x40`, … `0xE0`), each only when the one before says it exists: they settle the channels above `0x20`, and show what else the car offers. That's at most seven requests, a few tens of milliseconds, at the start of each session. A channel the ECU doesn't list isn't polled, and the log says so once support is known. The log also gives the bitmaps themselves, once a boot, so it shows everything a car offers in Mode 0x01, not just the channels polled: each answering ECU's PID `0x00` bitmap from discovery, then the chosen ECU's later ones as the poller reads them, each in hex with the PIDs it lists (`OBD: 0x7E9 PIDs 01-20 (98180001): 01 04 05 0C 0D 20`). Only the chosen ECU's later bitmaps are read.
 
-**Fresh values.** A channel's value goes into the frame only while it's at most three of its periods old, and never less than 1 second, so a 1 Hz temperature doesn't flicker out between polls. The schema's vehicle fill mask lists the enabled channels' fields; the frame's valid bits say which the car is providing at the moment.
+**Fresh values.** A channel's value goes into the frame only while it's at most three of its periods old, and never less than 1 second, so a 1 Hz temperature doesn't flicker out between polls. The schema's vehicle fill mask lists the enabled channels' fields; a field the car isn't providing at the moment is sent as 0.
 
 ### Vehicle profiles
 
@@ -257,7 +257,7 @@ A host test runs both pollers on the schedule against a fake DME that fails the 
 
 ## BLE
 
-The device advertises as `Gnimu-OBD` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 140-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, every `frameMs` ([The rates](#the-rates), 20 Hz on `obd2`, 25 Hz on `bmw-f87`) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
+The device advertises as `Gnimu-OBD` followed by the 10-digit device ID, the same scheme as Gnimu, with the service UUID in the advertising data so AutoXDL's scan finds it. It sends only the 115-byte [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md), the layout shared by the whole Gnimu family, every `frameMs` ([The rates](#the-rates), 20 Hz on `obd2`, 25 Hz on `bmw-f87`) while a client is subscribed, to one client at a time. It fills the header, the vehicle fields it polls and the supply voltage, and sends the GNSS and IMU blocks as zeros. The encoder is the protocol repo's C++ reference, copied into `src/`. The UUIDs, the fields it fills and the AutoXDL setup are in [ble-protocol.md](ble-protocol.md).
 
 The console's `P` command prints the protocol setup (service, notify characteristic, packet length, and each filled field's type, offset and scale), so setting up an app means copying it from the console.
 
@@ -285,7 +285,7 @@ The state is called Polling, not Running, because it's about whether the device 
 
 Unlike Gnimu, Polling and WaitingForVehicle move back and forth without a restart. A car switching off and on again is normal operation, not a failure. There's no sleep state: the device runs until it's switched off or unplugged.
 
-While waiting, a subscribed client still gets a packet every `frameMs`, so the app's connection stays up. The vehicle fields read 0 with their valid bits clear, the header's state says waiting, and the supply voltage stays live.
+While waiting, a subscribed client still gets a packet every `frameMs`, so the app's connection stays up. The vehicle fields read 0, the header's state says waiting, and the supply voltage stays live.
 
 ---
 
@@ -346,7 +346,7 @@ BUILD,version=0.1.0,revision=...,utc=...,target=esp32c6
 Device ID: 0301821570
 Config: hardware 12v, CAN auto 500/250 kbit/s, gateway probe at 500 kbit/s
 Config: profile obd2, none bound
-Config: BLE "Gnimu-OBD 0301821570", Gnimu protocol frame v1, 140 bytes
+Config: BLE "Gnimu-OBD 0301821570", Gnimu protocol frame v1, 115 bytes
 Config: a frame every 50 ms (20 Hz); a poll tick every 50 ms,
      at most 5 requests, busiest 1
 Config: supply calibration 1.028, engine running 13.20V
