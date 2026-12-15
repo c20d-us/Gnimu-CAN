@@ -9,7 +9,7 @@ Gnimu-OBD streams the **[Gnimu protocol frame](https://github.com/c20d-us/Gnimu-
 
 The device advertises as **`Gnimu-OBD <device ID>`**, with the service UUID in its advertising data. AutoXDL's scan only lists devices that advertise the service UUID entered in its settings.
 
-These are the Gnimu protocol's UUIDs, the same on every Gnimu device. The Control characteristic isn't implemented yet.
+These are the Gnimu protocol's UUIDs, the same on every Gnimu device.
 
 | Item | UUID | Properties |
 |---|---|---|
@@ -18,6 +18,7 @@ These are the Gnimu protocol's UUIDs, the same on every Gnimu device. The Contro
 | Schema characteristic | `1c9b3945-10eb-4fd0-a5a4-b9d80842380d` | Read |
 | Device info characteristic | `6d0adfef-8218-488a-a5f9-1ba05f422c22` | Read |
 | Console characteristic | `10c6ca42-2889-4c3e-aa00-25211918ec8f` | Write, Write without response, Notify |
+| Control characteristic | `4a645ea2-aa0c-4854-9c5d-e8c60b38a3b1` | Write, Notify; encrypted, bonded clients only |
 
 It also provides the standard Device Information Service (`0x180A`):
 
@@ -132,12 +133,13 @@ The device info characteristic returns the build and current settings, in the [f
 | `pids` | `"0C,11,49,0D,0B,05,0F,5C,77,46,2F"` | Mode 0x01 PIDs the bound profile polls, from `kObdPolls` with its changes: each field's own PID. The second choice (`0x67` for coolant) and the helper (`0x33` for boost) aren't listed |
 | `dids` | `""` | The bound vehicle profile's UDS 0x22 DIDs: empty for `obd2`, `"4807,480B,4600,4205,5881,586F"` for `bmw-f87`, whose `pids` then leave out `0C`, `11`, `49` and `0B` |
 
-It also has the protocol's optional `console` key, listing the [Console](#console) commands it accepts: `["D","E","E 10","V","P","PROFILE","20"]`.
+It also has the protocol's optional `console` and `control` keys, listing the commands the [Console](#console) and [Control](#control) accept: `["D","E","E 10","V","P","PROFILE","S","20"]` and `["R","C","B","U","PROFILE obd2","PROFILE bmw-f87"]`, with a `PROFILE` entry for every profile in the build.
 
 ```json
 {"v":1,"build":{"rev":"7f7efe5f4d6a","utc":"2026-10-30T17:27:43Z","target":"esp32c6"},
  "cfg":{"hw":"12v","vehicle":"obd2","can":"auto 500/250","probe_kbps":500,"emit_hz":20,"run_v":13.20,"supply_cal":1.028,"pids":"0C,11,49,0D,0B,05,0F,5C,77,46,2F","dids":""},
- "console":["D","E","E 10","V","P","PROFILE","20"]}
+ "console":["D","E","E 10","V","P","PROFILE","S","20"],
+ "control":["R","C","B","U","PROFILE obd2","PROFILE bmw-f87"]}
 ```
 
 The `V` console command prints the same settings, as text.
@@ -161,11 +163,32 @@ The Console characteristic is the [protocol's Console](https://github.com/c20d-u
 | `V` | Version and settings |
 | `P` | Protocol setup for an app |
 | `PROFILE` | The vehicle profile bound, and this car's VIN and the profile it runs |
+| `S` | Bond status: whether this phone is bonded, the bonding window, and the bonds kept, such as `not bonded - bonding window open for 87 s, 1 of 3 bonds kept` |
 | a number *n* | `status line once a second` (or `status line off` for `0`), then the status line once a second, *n* times, each its own reply starting `> n` |
 
-`C`, `L`, `R` and `PROFILE <name>` change the device, and are refused over BLE (`> R`, then `not available over BLE without bonding`). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
+`C`, `L`, `R`, `B`, `U` and `PROFILE <name>` change the device, and are refused on the Console (`> R`, then `not available over BLE without bonding`); all but `L` are on [Control](#control). A number too large gets `number out of range`, anything else `unrecognised command`. Commands come at most every half second: one sooner gets its `> ` line and `busy` straight away, and one that arrives while a reply is still going out gets the same once that reply has finished; of several, only the last is answered. A write of only CR or LF gets no reply. Replies go out one notification per 10 ms, behind the frames, so the full event log (up to about 18 KB) takes under a second at the usual MTU.
 
 The `D` report keeps its lines below the job table within 73 columns, so a phone can show it unwrapped: longer lines, such as each channel's, continue on an indented second line.
+
+## Control
+
+The Control characteristic is the [protocol's Control](https://github.com/c20d-us/Gnimu-protocol/blob/main/docs/frame.md#control): the commands that change the device, for a phone that's bonded with it. Its commands and replies are framed as on the Console, a `> ` line naming the command and the end byte `0x04`, but the result is always one of `ok`, `confirm`, `busy` or `error ` and a reason.
+
+| Command | Action | Reply |
+|---|---|---|
+| `R` | Restart | `ok`, then the device restarts |
+| `C` | Clear the counters, as on USB | `ok` |
+| `B` | Open the bonding window for one more phone | `ok`, or `error no room for another bond` with three bonds kept |
+| `U` | Forget every bond except this phone's | `confirm`; repeated within 10 s, `ok` |
+| `PROFILE <name>` | Bind the profile to the car connected now; `PROFILE obd2` clears the binding (as on USB, see [architecture.md](architecture.md#vehicle-profiles)) | `confirm`; repeated within 10 s, `ok`, then the device restarts |
+
+`R`, and a `PROFILE <name>` that changes the binding, end the connection: the reply goes out first, and the device acts 250 ms later. A `PROFILE <name>` that changes nothing (the same profile already bound to this car, or `obd2` with none bound) gets `ok` and no restart. Binding needs the car found and polling: otherwise `error no car found`, `error no vin` (the car gave none), or `error vin not for this profile` (its maker code isn't one the profile lists); a name not in the build gets `error unknown profile`. Any other command in between the two writes, or the 10 s running out, cancels a `confirm`.
+
+A report command on Control gets `error not available` (they're on the Console), anything else `error unrecognised command`. The protocol's `O` (System OFF) isn't here: Gnimu-OBD runs off the car and has no switch. Commands come at most every half second, with the Console's `busy` rule, counted apart from the Console's.
+
+**Pairing and the bonding window.** Writing to Control, or turning on its notifications, needs an encrypted link, so the first time an app touches it, the phone asks to pair: one tap, no PIN (Just Works). Apps that only read the frame never touch Control and never see the prompt. An app checks first with the Console's `S`, which never prompts: `bonded`, or the window's state and the bonds kept, so it knows whether to offer pairing now or to ask for `B` or `U` from a bonded phone first. The phone bonds only while the bonding window is open. It opens for 2 minutes when the device starts with no bonds; once there's one, only `B` opens it (from a bonded phone over Control, or the USB console). It closes after 2 minutes or as soon as a new phone bonds, so each `B` lets in one phone: send `B`, disconnect, and pair the new phone. Outside the window a phone still pairs, but nothing is kept on either side, and every command gets `error not bonded`. Bonds are kept in flash, up to three (the most the ESP32 core's BLE stack is built for); with three, `B` is refused and the window doesn't open. The event log shows each step: `BLE: bonding window open for 120 s`, `BLE: new bond, 2 of 3 - bonding window closed ✅`, `BLE: encrypted, client bonded ✅` (a bonded phone back), `BLE: encrypted, but the bonding window is closed - client not bonded`, `BLE: 3 of 3 bonds kept - bonding window closed (B opens it)` at boot. At boot each bond is listed (`BLE: bond 1: public ..:4f:a2`), and each connection logs the client's address and the identity it resolved to (`BLE: client resolvable ..:91:0c, identity public ..:4f:a2 - bond kept`), showing only the last two bytes; `no bond` for a phone that bonded before means its new private address wasn't tied back to its bond. The core keeps 8 notification subscriptions across all bonds, fewer than three phones use; rather than unpair the oldest phone to make room, as the core does by default, the firmware clears the other bonds' saved subscriptions and logs `BLE: subscription storage full - another bond's saved subscriptions cleared`. Apps turn notifications on at every connection anyway, so nothing is lost; no bond is ever removed to make room. A failed pairing or re-encryption logs the stack's status (`0x206`: a key is missing on one side), and `U` logs any bond it couldn't forget.
+
+**To swap a phone, `U` then `B`.** `U` over Control forgets every bond except the sending phone's, which stays connected; `U` on the USB console forgets them all. A phone whose bond was forgotten still has its half: it can't reconnect to the device encrypted until that's removed, on an iPhone with Settings → Bluetooth → the device → Forget This Device. That likely applies to its plain frame connections too, not just Control.
 
 ## Limits
 

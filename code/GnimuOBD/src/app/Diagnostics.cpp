@@ -9,6 +9,7 @@
 #include <initializer_list>
 
 #include "../core/BleJson.h"
+#include "../core/BondStatus.h"
 #include "../platform/Board.h"
 #include "../platform/CanPort.h"
 #include "../platform/Clock.h"
@@ -101,8 +102,15 @@ void Diagnostics::handle(const ConsoleCommand& cmd) {
     case CommandKind::ProfileShow:
       printProfile();
       break;
+    case CommandKind::BondStatus: {
+      char line[96];
+      console_.print(line, formatBondStatus(line, sizeof(line), ble_.bondStatus(false)));
+      break;
+    }
     case CommandKind::Restart:
     case CommandKind::ProfileSet:
+    case CommandKind::BondWindow:
+    case CommandKind::ForgetBonds:
       break;  // App acts on it
     case CommandKind::ToggleStatus:
       armStatus(statusRemaining_ != 0 ? 0 : config::kStatusMaxCount);
@@ -151,11 +159,15 @@ size_t Diagnostics::formatBleReply(const ConsoleCommand& cmd, char* buf, size_t 
       return console_.formatEvents(buf, cap, cmd.hasArg ? cmd.arg : 0);
     case CommandKind::ProfileShow:
       return formatProfile(buf, cap);
+    case CommandKind::BondStatus:
+      return formatBondStatus(buf, cap, ble_.bondStatus(true));
     case CommandKind::None:
     case CommandKind::ProfileSet:
     case CommandKind::Clear:
     case CommandKind::ToggleStatus:
     case CommandKind::Restart:
+    case CommandKind::BondWindow:
+    case CommandKind::ForgetBonds:
       break;
   }
   return 0;
@@ -375,10 +387,17 @@ size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
       {"pids", pids, true},
       {"dids", dids, true},
   };
+  // The commands Control accepts: the protocol's, less O (no System OFF),
+  // and PROFILE with each profile's name.
+  char control[64 + 24 * vehicle::kProfileCount];
+  at = static_cast<size_t>(snprintf(control, sizeof(control), "[\"R\",\"C\",\"B\",\"U\""));
+  for (const vehicle::Profile* p : vehicle::kProfiles)
+    at += static_cast<size_t>(snprintf(control + at, sizeof(control) - at, ",\"PROFILE %s\"", p->name));
+  snprintf(control + at, sizeof(control) - at, "]");
   // The commands the BLE Console accepts: the report-only ones, and a number
   // for status lines ("20", as the protocol lists one).
   return formatDeviceInfoJson(buf, cap, buildInfo(), cfg, sizeof(cfg) / sizeof(cfg[0]),
-                              "[\"D\",\"E\",\"E 10\",\"V\",\"P\",\"PROFILE\",\"20\"]");
+                              "[\"D\",\"E\",\"E 10\",\"V\",\"P\",\"PROFILE\",\"S\",\"20\"]", control);
 }
 
 const vehicle::Profile& Diagnostics::boundProfile() const {

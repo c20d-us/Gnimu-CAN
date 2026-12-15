@@ -169,8 +169,37 @@ static void testPollTable() {
   assert(t.rpm < link::kChannels && t.didRpm == config::kDidSlots);
 }
 
+// PROFILE <name>: what binding the car found does.
+static void testDecideBinding() {
+  const char* m2 = "WBS2U7C00TEST0001";
+  ProfileBinding none, bound, next;
+  snprintf(bound.profile, sizeof(bound.profile), "bmw-f87");
+  snprintf(bound.vin, sizeof(bound.vin), "%s", m2);
+  // Binds to the car found, by its VIN.
+  assert(decideBinding("bmw-f87", none, true, m2, next) == BindOutcome::Bind);
+  assert(strcmp(next.profile, "bmw-f87") == 0 && strcmp(next.vin, m2) == 0);
+  assert(bindError(BindOutcome::Bind) == nullptr);
+  // The same binding again changes nothing; another car of the maker rebinds.
+  assert(decideBinding("bmw-f87", bound, true, m2, next) == BindOutcome::AlreadyBound && !next.bound());
+  assert(decideBinding("bmw-f87", bound, true, "WBS2U7C00TEST0002", next) == BindOutcome::Bind);
+  // obd2 clears a binding, car or not; with none it's already obd2.
+  assert(decideBinding("obd2", bound, false, "", next) == BindOutcome::Clear && !next.bound());
+  assert(decideBinding("obd2", none, true, m2, next) == BindOutcome::AlreadyObd2);
+  assert(bindError(BindOutcome::Clear) == nullptr && bindError(BindOutcome::AlreadyObd2) == nullptr);
+  // Refused: Control's error reason for each.
+  assert(decideBinding("bmw-g87", none, true, m2, next) == BindOutcome::UnknownProfile);
+  assert(strcmp(bindError(BindOutcome::UnknownProfile), "unknown profile") == 0);
+  assert(decideBinding("bmw-f87", none, false, "", next) == BindOutcome::NoCar);
+  assert(strcmp(bindError(BindOutcome::NoCar), "no car found") == 0);
+  assert(decideBinding("bmw-f87", none, true, "", next) == BindOutcome::NoVin);
+  assert(strcmp(bindError(BindOutcome::NoVin), "no vin") == 0);
+  assert(decideBinding("bmw-f87", none, true, "KMHTEST0000000001", next) == BindOutcome::OtherMaker);
+  assert(strcmp(bindError(BindOutcome::OtherMaker), "vin not for this profile") == 0 && !next.bound());
+}
+
 int main() {
   testVinParse();
+  testDecideBinding();
   testMaker();
   testChooseSession();
   testFind();

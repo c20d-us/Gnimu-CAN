@@ -149,8 +149,30 @@ static void testReportOnly() {
   assert(reportOnly(CommandKind::ProfileShow) && !reportOnly(CommandKind::ProfileSet));
 }
 
+// B and U parse; Control takes the commands that change the device, and U
+// and PROFILE <name> take two writes.
+static void testControlCommands() {
+  Entry e;
+  assert(feedAll(e, "B\n").cmd == CommandKind::BondWindow);
+  assert(feedAll(e, "u\n").cmd == CommandKind::ForgetBonds);
+  assert(!reportOnly(CommandKind::BondWindow) && !reportOnly(CommandKind::ForgetBonds));
+  // S reports, so the Console takes it and Control doesn't.
+  assert(feedAll(e, "s\n").cmd == CommandKind::BondStatus);
+  assert(reportOnly(CommandKind::BondStatus) && !controlCommand(CommandKind::BondStatus));
+  for (CommandKind k : {CommandKind::Clear, CommandKind::Restart, CommandKind::ProfileSet, CommandKind::BondWindow,
+                        CommandKind::ForgetBonds})
+    assert(controlCommand(k) && !reportOnly(k));
+  for (CommandKind k : {CommandKind::None, CommandKind::Report, CommandKind::Version, CommandKind::Protocol,
+                        CommandKind::ToggleStatus, CommandKind::Events, CommandKind::ProfileShow})
+    assert(!controlCommand(k));
+  assert(needsConfirm(CommandKind::ForgetBonds) && needsConfirm(CommandKind::ProfileSet));
+  assert(!needsConfirm(CommandKind::Restart) && !needsConfirm(CommandKind::Clear) &&
+         !needsConfirm(CommandKind::BondWindow));
+}
+
 int main() {
   testCommands();
+  testControlCommands();
   testEventsWithCount();
   testReportOnly();
   testProfile();

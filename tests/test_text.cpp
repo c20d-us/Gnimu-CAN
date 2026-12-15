@@ -13,6 +13,7 @@
 #include <initializer_list>
 
 #include "../code/GnimuOBD/src/core/BleJson.h"
+#include "../code/GnimuOBD/src/core/BondStatus.h"
 #include "../code/GnimuOBD/src/core/BuildInfo.h"
 #include "../code/GnimuOBD/src/core/ConsoleHelp.h"
 #include "../code/GnimuOBD/src/core/Report.h"
@@ -179,7 +180,8 @@ static void testConsoleHelp() {
   const size_t n = formatConsoleHelp(buf, sizeof(buf), 3600);
   assert(n > 0 && n + 1 < sizeof(buf) && buf[n - 1] == '\n');
   for (const char* want : {"D report", "E event log", "E n", "V version", "P protocol", "A number 0-3600",
-                           "0 stops", "USB only: C clear", "L status on/off (up to 3600 lines)", "R restart",
+                           "0 stops", "USB or BLE Control: C clear", "R restart", "B bonding window",
+                           "U forget bonds", "S BLE bonding", "USB only: L status on/off (up to 3600 lines)",
                            "PROFILE: the vehicle profile", "PROFILE <name> bind"})
     assert(strstr(buf, want) != nullptr);
   assert(strstr(buf, "N =") == nullptr);  // not an N command
@@ -239,6 +241,30 @@ static void testSchemaJson() {
   assert(strcmp(buf, "{\"v\":1,\"d\":\"Gnimu-OBD\",\"r\":20,\"fill\":{\"vehicle\":3,\"power\":1}}") == 0);
 }
 
+// S: each case an app tells apart, and the USB form without a client.
+static void testBondStatus() {
+  char buf[96];
+  BondStatus s;
+  s.maxBonds = 3;
+  s.client = BondStatus::Client::NotBonded;
+  s.windowLeftS = 87;
+  s.bonds = 1;
+  formatBondStatus(buf, sizeof(buf), s);
+  assert(strcmp(buf, "not bonded - bonding window open for 87 s, 1 of 3 bonds kept\n") == 0);
+  s.client = BondStatus::Client::Bonded;
+  s.windowLeftS = 0;
+  s.bonds = 2;
+  formatBondStatus(buf, sizeof(buf), s);
+  assert(strcmp(buf, "bonded - bonding window closed, 2 of 3 bonds kept\n") == 0);
+  s.client = BondStatus::Client::None;
+  s.bonds = 3;
+  const size_t n = formatBondStatus(buf, sizeof(buf), s);
+  assert(strcmp(buf, "bonding window closed, 3 of 3 bonds kept\n") == 0 && n == strlen(buf));
+  // Cut short, never overrun.
+  char small[12];
+  assert(formatBondStatus(small, sizeof(small), s) < sizeof(small) && strlen(small) < sizeof(small));
+}
+
 static void testDeviceInfoJson() {
   const BuildInfo b = {"v0.1.0", "7f7efe5f4d6a", "2026-11-04T17:27:43Z", "esp32c6"};
   const CfgItem cfg[] = {{"hw", "12v", true}, {"emit_hz", "20", false}};
@@ -251,10 +277,16 @@ static void testDeviceInfoJson() {
   assert(strcmp(buf, "{\"v\":1,\"build\":{\"rev\":\"7f7efe5f4d6a\",\"utc\":\"2026-11-04T17:27:43Z\","
                      "\"target\":\"esp32c6\"},\"cfg\":{\"hw\":\"12v\",\"emit_hz\":20},"
                      "\"console\":[\"D\",\"E\"]}") == 0);
+  // And Control's.
+  formatDeviceInfoJson(buf, sizeof(buf), b, cfg, 2, "[\"D\"]", "[\"R\",\"U\"]");
+  assert(strcmp(buf, "{\"v\":1,\"build\":{\"rev\":\"7f7efe5f4d6a\",\"utc\":\"2026-11-04T17:27:43Z\","
+                     "\"target\":\"esp32c6\"},\"cfg\":{\"hw\":\"12v\",\"emit_hz\":20},"
+                     "\"console\":[\"D\"],\"control\":[\"R\",\"U\"]}") == 0);
 }
 
 int main() {
   testBuildLine();
+  testBondStatus();
   testReportFits();
   testStatusLineFits();
   testReportLinesFitAPhone();

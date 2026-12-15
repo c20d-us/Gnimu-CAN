@@ -9,6 +9,7 @@
 // its car, obd2 everywhere else (core/Vin.h). A new profile is a header
 // here and a line in kProfiles; the checks below cover it.
 
+#include <stdio.h>
 #include <string.h>
 
 #include "../core/Vin.h"
@@ -35,6 +36,59 @@ inline const Profile* find(const char* name) {
 inline const Profile& boundProfile(const ProfileBinding& b) {
   const Profile* p = b.bound() ? find(b.profile) : nullptr;
   return p ? *p : kObd2;
+}
+
+// What PROFILE <name> does, from the USB console or BLE Control.
+enum class BindOutcome : uint8_t {
+  Bind,            // binds the profile to this car (`next`)
+  Clear,           // clears the binding: obd2 (`next` is unbound)
+  AlreadyBound,    // that profile is bound to this car already
+  AlreadyObd2,     // obd2 with none bound
+  UnknownProfile,  // no profile by that name
+  NoCar,           // binding needs the car found, polling
+  NoVin,           // the car gave no VIN to bind to
+  OtherMaker,      // the car's VIN isn't one the profile is for
+};
+
+// PROFILE <name>, given the binding now and the car found (`carFound`, with
+// `vin`, "" for none). `next`: the binding to save, for Bind and Clear.
+inline BindOutcome decideBinding(const char* name, const ProfileBinding& current, bool carFound, const char* vin,
+                                 ProfileBinding& next) {
+  next = ProfileBinding();
+  const Profile* p = find(name);
+  if (!p) return BindOutcome::UnknownProfile;
+  if (p == &kObd2) return current.bound() ? BindOutcome::Clear : BindOutcome::AlreadyObd2;
+  if (!carFound) return BindOutcome::NoCar;
+  if (vin[0] == '\0') return BindOutcome::NoVin;
+  bool maker = false;
+  for (const char* m : p->makers) maker = maker || vin::makerIs(vin, m);
+  if (!maker) return BindOutcome::OtherMaker;
+  if (current.bound() && strcmp(current.profile, p->name) == 0 && strcmp(current.vin, vin) == 0)
+    return BindOutcome::AlreadyBound;
+  snprintf(next.profile, sizeof(next.profile), "%s", p->name);
+  snprintf(next.vin, sizeof(next.vin), "%s", vin);
+  return BindOutcome::Bind;
+}
+
+// Control's "error" reason for an outcome that binds nothing; nullptr for
+// the others.
+inline const char* bindError(BindOutcome o) {
+  switch (o) {
+    case BindOutcome::UnknownProfile:
+      return "unknown profile";
+    case BindOutcome::NoCar:
+      return "no car found";
+    case BindOutcome::NoVin:
+      return "no vin";
+    case BindOutcome::OtherMaker:
+      return "vin not for this profile";
+    case BindOutcome::Bind:
+    case BindOutcome::Clear:
+    case BindOutcome::AlreadyBound:
+    case BindOutcome::AlreadyObd2:
+      break;
+  }
+  return nullptr;
 }
 
 // The pollers are sized for the largest profile.

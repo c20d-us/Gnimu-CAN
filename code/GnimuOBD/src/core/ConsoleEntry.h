@@ -16,8 +16,9 @@ enum class EntryKind : uint8_t { None, Command, Count, TooLarge, Unrecognised };
 
 // The console's commands, named once here where the letters are recognised:
 // D Report, C Clear, V Version, P Protocol, L ToggleStatus, R Restart, E
-// Events, and the word PROFILE: alone ProfileShow, with a name ProfileSet. Everything downstream switches on these, so a
-// new command can't go unrouted without a warning.
+// Events, B BondWindow, U ForgetBonds, S BondStatus, and the word PROFILE: alone
+// ProfileShow, with a name ProfileSet. Everything downstream switches on
+// these, so a new command can't go unrouted without a warning.
 enum class CommandKind : uint8_t {
   None,
   Report,
@@ -29,6 +30,9 @@ enum class CommandKind : uint8_t {
   Events,
   ProfileShow,
   ProfileSet,
+  BondWindow,
+  ForgetBonds,
+  BondStatus,
 };
 
 // Whether a command may come from an unbonded BLE client: only those that
@@ -40,16 +44,48 @@ inline bool reportOnly(CommandKind k) {
     case CommandKind::Protocol:
     case CommandKind::Events:
     case CommandKind::ProfileShow:
+    case CommandKind::BondStatus:
       return true;
     case CommandKind::None:
     case CommandKind::ProfileSet:
     case CommandKind::Clear:
     case CommandKind::ToggleStatus:
     case CommandKind::Restart:
+    case CommandKind::BondWindow:
+    case CommandKind::ForgetBonds:
       return false;
   }
   return false;
 }
+
+// Whether a command is one BLE Control takes from a bonded client: those
+// that change the device (Gnimu protocol, Control). L only changes what the
+// USB console prints, so it stays there.
+inline bool controlCommand(CommandKind k) {
+  switch (k) {
+    case CommandKind::Clear:
+    case CommandKind::Restart:
+    case CommandKind::ProfileSet:
+    case CommandKind::BondWindow:
+    case CommandKind::ForgetBonds:
+      return true;
+    case CommandKind::None:
+    case CommandKind::Report:
+    case CommandKind::Version:
+    case CommandKind::Protocol:
+    case CommandKind::ToggleStatus:
+    case CommandKind::Events:
+    case CommandKind::ProfileShow:
+    case CommandKind::BondStatus:
+      return false;
+  }
+  return false;
+}
+
+// Whether a Control command takes two writes (Gnimu protocol, Confirming):
+// U erases the bonds, and PROFILE <name> replaces the saved binding and
+// restarts the device.
+inline bool needsConfirm(CommandKind k) { return k == CommandKind::ForgetBonds || k == CommandKind::ProfileSet; }
 
 struct EntryResult {
   EntryKind kind = EntryKind::None;
@@ -61,7 +97,7 @@ struct EntryResult {
 };
 
 // Collects console input into entries ended by Enter (CR or LF). An entry is
-// one command letter (D, C, V, P, L, R, E), E followed by a space and a
+// one command letter (D, C, V, P, L, R, E, B, U, S), E followed by a space and a
 // number 1..MaxCount, a number 0..MaxCount, or PROFILE, alone or with a
 // space and a profile name (letters, digits and hyphens, up to 15);
 // anything else is rejected whole, so "Love" or "1g6" do nothing. Letters
@@ -197,6 +233,12 @@ class ConsoleEntry {
         return CommandKind::Restart;
       case 'E':
         return CommandKind::Events;
+      case 'B':
+        return CommandKind::BondWindow;
+      case 'U':
+        return CommandKind::ForgetBonds;
+      case 'S':
+        return CommandKind::BondStatus;
       default:
         return CommandKind::None;
     }

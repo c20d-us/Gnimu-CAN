@@ -61,9 +61,16 @@ class App {
   bool hasSupply() const;
   VehicleActivity activity() const;
   [[noreturn]] void restart(RestartReason why);
+  // A command that changes the device (C, R, B, U, PROFILE <name>), from the
+  // USB console or BLE Control (`fromControl`). nullptr once done, else why
+  // not: Control's "error" reason; the USB console has it logged. From
+  // Control, an action that ends the connection waits in deferred_ until its
+  // reply is out (finishDeferred()); from USB it happens at once.
+  const char* change(const ConsoleCommand& cmd, bool fromControl);
+  void finishDeferred();
   // PROFILE <name>: binds the profile to the car found now, or clears the
   // binding (obd2), saves it, and restarts so everything follows it.
-  void setProfile(const char* name);
+  const char* setProfile(const char* name, bool fromControl);
   // Console C: the counters App owns.
   void clearStats();
 
@@ -105,6 +112,7 @@ class App {
   StatusLed statusLed_;
   RunStateMachine machine_;
   uint8_t sequence_ = 0;  // the frame header's sequence number
+  CommandKind deferred_ = CommandKind::None;  // a Control action, once its reply is out
   uint32_t loops_ = 0;
   ResetRecord reset_ = {};  // set first thing in begin()
   // Near last: it references most of the members above.

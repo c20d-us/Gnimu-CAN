@@ -260,7 +260,9 @@ void App::powerJob() {
   }
 }
 
-void App::bleJob() { bleConsole_.update(); }
+void App::bleJob() {
+  if (bleConsole_.update(nowMs())) finishDeferred();
+}
 
 void App::ledJob() {
   StatusLedPort::write(statusLed_.update(ledStateFor(machine_.state(), ble_.connected()), nowMs()));
@@ -268,16 +270,40 @@ void App::ledJob() {
 
 void App::consoleJob() {
   const ConsoleCommand cmd = console_.poll();
+  if (controlCommand(cmd.kind)) change(cmd, false);
+  diagnostics_.handle(cmd);
+  // A Control command from a bonded client, through the same path.
+  const ConsoleCommand control = bleConsole_.poll(nowMs());
+  if (control.kind != CommandKind::None) {
+    const char* error = change(control, true);
+    diagnostics_.handle(control);  // C re-baselines the status line's rates
+    bleConsole_.controlResult(error, deferred_ != CommandKind::None);
+  }
+  char line[kStatusLineMaxBytes];
+  bleConsole_.statusLine(line, diagnostics_.tick(PlatformClock::nowUs(), line, sizeof(line)));
+}
+
+const char* App::change(const ConsoleCommand& cmd, bool fromControl) {
   switch (cmd.kind) {
     case CommandKind::Clear:
       clearStats();
-      break;
+      return nullptr;
+    case CommandKind::BondWindow:
+      return ble_.openBondWindow() ? nullptr : "no room for another bond";
+    case CommandKind::ForgetBonds:
+      // Over Control, the phone sending it keeps its bond (Gnimu protocol,
+      // Control).
+      ble_.forgetBonds(fromControl);
+      return nullptr;
     case CommandKind::Restart:
-      apply(machine_.restartRequested());
-      break;
+      if (fromControl) {
+        deferred_ = cmd.kind;
+      } else {
+        apply(machine_.restartRequested());
+      }
+      return nullptr;
     case CommandKind::ProfileSet:
-      setProfile(cmd.word);
-      break;
+      return setProfile(cmd.word, fromControl);
     case CommandKind::None:
     case CommandKind::Report:
     case CommandKind::Version:
@@ -285,67 +311,87 @@ void App::consoleJob() {
     case CommandKind::ToggleStatus:
     case CommandKind::Events:
     case CommandKind::ProfileShow:
+    case CommandKind::BondStatus:
       break;
   }
-  diagnostics_.handle(cmd);
-  bleConsole_.poll(nowMs());
-  char line[kStatusLineMaxBytes];
-  bleConsole_.statusLine(line, diagnostics_.tick(PlatformClock::nowUs(), line, sizeof(line)));
+  return "not available";
 }
 
-void App::setProfile(const char* name) {
-  const vehicle::Profile* p = vehicle::find(name);
-  if (!p) {
-    char names[64] = "";
-    for (size_t i = 0, at = 0; i < vehicle::kProfileCount && at < sizeof(names); i++)
-      at += static_cast<size_t>(snprintf(names + at, sizeof(names) - at, "%s%s", i ? ", " : "", vehicle::kProfiles[i]->name));
-    console_.log("PROFILE: no profile %s (profiles: %s)", name, names);
-    return;
+void App::finishDeferred() {
+  const CommandKind k = deferred_;
+  deferred_ = CommandKind::None;
+  switch (k) {
+    case CommandKind::Restart:
+    case CommandKind::ProfileSet:
+      apply(machine_.restartRequested());
+      break;
+    case CommandKind::ForgetBonds:
+    case CommandKind::None:
+    case CommandKind::Report:
+    case CommandKind::Clear:
+    case CommandKind::Version:
+    case CommandKind::Protocol:
+    case CommandKind::ToggleStatus:
+    case CommandKind::Events:
+    case CommandKind::ProfileShow:
+    case CommandKind::BondStatus:
+    case CommandKind::BondWindow:
+      break;
   }
-  ProfileBinding b;
-  if (p == &vehicle::kObd2) {
-    if (!binding_.bound()) {
-      console_.log("PROFILE: obd2 already, none bound");
-      return;
+}
+
+const char* App::setProfile(const char* name, bool fromControl) {
+  ProfileBinding next;
+  const char* vin = bus_.link().vin();
+  const vehicle::BindOutcome o = vehicle::decideBinding(name, binding_, obdSummary_.ecuFound, vin, next);
+  switch (o) {
+    case vehicle::BindOutcome::UnknownProfile: {
+      char names[64] = "";
+      for (size_t i = 0, at = 0; i < vehicle::kProfileCount && at < sizeof(names); i++)
+        at += static_cast<size_t>(snprintf(names + at, sizeof(names) - at, "%s%s", i ? ", " : "", vehicle::kProfiles[i]->name));
+      console_.log("PROFILE: no profile %s (profiles: %s)", name, names);
+      return vehicle::bindError(o);
     }
-  } else {
-    // Binding needs the car: found, with a VIN, of a maker the profile is for.
-    const char* vin = bus_.link().vin();
-    if (!obdSummary_.ecuFound) {
+    case vehicle::BindOutcome::NoCar:
       console_.log("PROFILE: no car found yet - plug into the car, wait until it's polling, and try again");
-      return;
-    }
-    if (vin[0] == '\0') {
+      return vehicle::bindError(o);
+    case vehicle::BindOutcome::NoVin:
       console_.log("PROFILE: the car gave no VIN, so it can't be bound - obd2");
-      return;
-    }
-    bool maker = false;
-    for (const char* m : p->makers) maker = maker || vin::makerIs(vin, m);
-    if (!maker) {
+      return vehicle::bindError(o);
+    case vehicle::BindOutcome::OtherMaker: {
+      const vehicle::Profile* p = vehicle::find(name);
       char codes[32] = "";
       for (size_t i = 0, at = 0; i < p->makers.count && at < sizeof(codes); i++)
         at += static_cast<size_t>(snprintf(codes + at, sizeof(codes) - at, "%s%s", i ? ", " : "", p->makers[i]));
       console_.log("PROFILE: %s is for VINs starting %s; this car's is %s - not bound", p->name, codes, vin);
-      return;
+      return vehicle::bindError(o);
     }
-    if (binding_.bound() && strcmp(binding_.profile, p->name) == 0 && strcmp(binding_.vin, vin) == 0) {
-      console_.log("PROFILE: %s already bound to VIN %s", p->name, vin);
-      return;
-    }
-    snprintf(b.profile, sizeof(b.profile), "%s", p->name);
-    snprintf(b.vin, sizeof(b.vin), "%s", vin);
+    case vehicle::BindOutcome::AlreadyObd2:
+      console_.log("PROFILE: obd2 already, none bound");
+      return nullptr;
+    case vehicle::BindOutcome::AlreadyBound:
+      console_.log("PROFILE: %s already bound to VIN %s", binding_.profile, binding_.vin);
+      return nullptr;
+    case vehicle::BindOutcome::Bind:
+    case vehicle::BindOutcome::Clear:
+      break;
   }
-  if (!ProfileStore::save(b)) {
+  if (!ProfileStore::save(next)) {
     console_.log("PROFILE: couldn't save the binding \xE2\x9D\x8C");
-    return;
+    return "save failed";
   }
-  if (b.bound()) {
-    console_.log("PROFILE: %s bound to VIN %s \xE2\x9C\x85", b.profile, b.vin);
+  if (next.bound()) {
+    console_.log("PROFILE: %s bound to VIN %s \xE2\x9C\x85", next.profile, next.vin);
   } else {
     console_.log("PROFILE: binding cleared: obd2 \xE2\x9C\x85");
   }
   // Device info, the schema and polling all follow the binding from boot.
-  apply(machine_.restartRequested());
+  if (fromControl) {
+    deferred_ = CommandKind::ProfileSet;
+  } else {
+    apply(machine_.restartRequested());
+  }
+  return nullptr;
 }
 
 void App::clearStats() {

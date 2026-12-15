@@ -156,4 +156,35 @@ class ConsoleGate {
   char busyEcho_[kConsoleEchoBytes + 1] = {};
 };
 
+// A Control command that erases something takes two writes (Gnimu protocol,
+// Control, Confirming): the first is answered "confirm", and the same
+// command again within `windowMs` goes ahead. Any other command in between,
+// or the time running out, cancels it. Commands are told apart by their echo
+// line. Pure logic.
+class ControlConfirm {
+ public:
+  explicit ControlConfirm(uint32_t windowMs) : windowMs_(windowMs) {}
+
+  // Every Control command that runs, by its echo line. True: go ahead.
+  // False: answer "confirm" (`needsConfirm` and not yet confirmed).
+  bool check(const char (&echo)[kConsoleEchoBytes + 1], bool needsConfirm, uint32_t nowMs) {
+    const bool confirmed = armed_ && nowMs - armedMs_ < windowMs_ && strcmp(echo, echo_) == 0;
+    armed_ = needsConfirm && !confirmed;
+    if (armed_) {
+      memcpy(echo_, echo, sizeof(echo_));
+      armedMs_ = nowMs;
+    }
+    return !needsConfirm || confirmed;
+  }
+
+  // The client left: what it asked for goes with it.
+  void cancel() { armed_ = false; }
+
+ private:
+  uint32_t windowMs_;
+  bool armed_ = false;
+  uint32_t armedMs_ = 0;
+  char echo_[kConsoleEchoBytes + 1] = {};
+};
+
 }  // namespace gnimu
