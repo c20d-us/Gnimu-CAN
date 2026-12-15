@@ -4,26 +4,26 @@ This page describes how the Gnimu-OBD firmware is put together. Everything here 
 
 Gnimu-OBD reads vehicle data from the car's CAN bus through the OBD-II port, by OBD-II PIDs and UDS identifiers, and streams it over BLE to a third-party app as a custom BLE sensor. It follows the shape of the [Gnimu](https://github.com/c20d-us/Gnimu) firmware: the same layers, fixed-rate scheduler, run-state machine, boot log, console and diagnostics.
 
-The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate (20 Hz on `obd2`, 25 Hz on `bmw-f87`) no matter how fast or slow the car answers.
+The design goal is the same as Gnimu's: **consistency**. The receiving app gets a packet at a fixed rate no matter how fast or slow the car answers.
 
 ---
 
 ## Vehicle scope
 
-Gnimu-OBD works on most cars with no per-vehicle setup, through standard OBD-II over CAN (ISO 15765-4) and Mode 0x01 PIDs: the `obd2` profile. A car with a [vehicle profile](#vehicle-profiles) of its own, so far the M2's `bmw-f87`, also gets manufacturer identifiers over UDS 0x22.
+Gnimu-OBD works on most cars with no per-vehicle setup, through standard OBD-II over CAN (ISO 15765-4) and Mode 0x01 PIDs using the `obd2` profile. A car with a [vehicle profile](#vehicle-profiles) of its own (so far the M2's `bmw-f87`), also gets manufacturer identifiers over UDS 0x22.
 
 What "most cars" means here:
 
 - **Covered:** cars that speak OBD-II over CAN. In the US that's every car from model year 2008, and many from 2003–2007.
 - **Not covered:** older cars that use the pre-CAN OBD-II protocols (ISO 9141, KWP2000 on K-line, SAE J1850). This hardware has no transceiver for them.
 - **Limits:** 11-bit IDs only, at 500 or 250 kbit/s. Cars that use the standard's 29-bit IDs aren't supported.
-- **Per-car differences:** not every car supports every PID. The support check at ECU discovery drops what the car doesn't have, and says so in the log. RPM (`0x0C`) and throttle position (`0x11`) are among the most widely supported.
+- **Per-car differences:** not every car supports every PID. The support check at ECU discovery drops polling for what the car doesn't supply, and says so in the log.
 
 ---
 
 ## Hardware
 
-The first target is the **12V CAN carrier (XIAO) v1.0** from [Gnimu-PCB](https://github.com/c20d-us/Gnimu-PCB/tree/main/boards/gnimu-can), connected to the car through the OBD-II helper board.
+The first device built is the **12V CAN carrier (XIAO) v1.0** from [Gnimu-PCB](https://github.com/c20d-us/Gnimu-PCB/tree/main/boards/gnimu-can), connected to the car through the OBD-II helper board.
 
 | Part | Role |
 |---|---|
@@ -44,7 +44,7 @@ What follows from the hardware:
 
 - **The device is powered whenever the car's battery is connected.** OBD pin 16 is unswitched. The carrier's switch (J3) can cut power by hand, but the firmware has no way to cut its own, and it doesn't sleep. **Whenever it isn't in use, switch it off with J3 or unplug it.** Left on, it stays fully awake and draws from the car's battery for as long as it's connected, and keeps asking the car for data (see [Power](#power)).
 - **Listen-only is the hardware default.** A blank or crashed MCU can't put anything on the car's bus. The firmware drives `CAN_SILENT` low only once it has confirmed the bit rate, or for the single frame of a [gateway probe](#bring-up).
-- **The firmware can see the vehicle's supply voltage.** That provides evidence of whether the engine is running (alternator charging, about 13.5–14.8V) or the car is parked (about 12.0–12.7V), and warns it before it flattens the battery.
+- **The firmware can see the vehicle's supply voltage.** That provides evidence of whether the engine is running (alternator charging, about 13.5–14.8V) or the car is parked (about 12.0–12.7V).
 - **A USB console in the car needs a specific connection sequence.** The XIAO's 5V pin is the USB connector's VBUS line, so a device plugged into the OBD-II port with the switch on puts about 4.8V on it, and a USB-C host (such as a MacBook) won't attach to a VBUS that already has voltage present. To connect a laptop to a device plugged into the car's OBD-II port:
   1. Switch the device off with the carrier's power switch (J3).
   2. Plug the USB cable into the laptop and the device.
