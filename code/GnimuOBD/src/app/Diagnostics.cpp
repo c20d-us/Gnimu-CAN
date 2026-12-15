@@ -70,8 +70,6 @@ const char* typeName(frame::Type t) {
   return "?";
 }
 
-// Hundredths, rounded: the console prints integers only.
-
 }  // namespace
 
 void Diagnostics::handle(const ConsoleCommand& cmd) {
@@ -353,7 +351,8 @@ size_t Diagnostics::formatSchema(char* buf, size_t cap) const {
 }
 
 size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
-  char emit[12], run[12], cal[12];
+  char emit[12], run[12], cal[12], probe[12];
+  snprintf(probe, sizeof(probe), "%lu", static_cast<unsigned long>(config::kGatewayProbeBitrate / 1000));
   snprintf(emit, sizeof(emit), "%lu", static_cast<unsigned long>(vehicle::frameHz(boundProfile())));
   const CentiVolts r = centiVolts(config::kEngineRunningV);
   snprintf(run, sizeof(run), "%lu.%02lu", r.whole, r.hundredths);
@@ -380,7 +379,7 @@ size_t Diagnostics::formatDeviceInfo(char* buf, size_t cap) const {
       {"hw", board::kHardwareName, true},
       {"vehicle", bound.name, true},
       {"can", "auto 500/250", true},
-      {"probe_kbps", "500", false},
+      {"probe_kbps", probe, false},
       {"emit_hz", emit, false},
       {"run_v", run, false},
       {"supply_cal", cal, false},

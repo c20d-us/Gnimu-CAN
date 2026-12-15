@@ -4,9 +4,8 @@
 
 #pragma once
 
-// The cars the fake car plays (FakeCar.h), from what the real ones did
-// (docs/car-test.md, docs/refresh-test.md, docs/uds-probe-test.md), and some
-// awkward ones no car has shown yet but some car will.
+// The cars the fake car plays (FakeCar.h), from what the real ones did on
+// the bench and in drives, and some awkward ones no car has shown yet but some car will.
 
 #include "FakeCar.h"
 
@@ -117,8 +116,8 @@ inline std::vector<EcuModel> m2(uint32_t engineStopMs = kNever, uint32_t multiOf
 //   the rest, so replies of several frames take 19-26 ms;
 // - 0x22: anything it doesn't know is refused (0x31);
 // - both give the VIN (assumed: not yet read from the car).
-// Each value refreshes at any time: its Mode 0x01 refresh is still to be
-// measured (docs/refresh-test.md, session 4).
+// Each value refreshes at any time: its Mode 0x01 refresh hasn't been
+// measured.
 inline std::vector<EcuModel> santaCruz(uint32_t engineStopMs = kNever, uint32_t multiOffMs = kNever,
                                        uint32_t offMs = kNever) {
   EcuModel engine;

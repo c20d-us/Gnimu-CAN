@@ -261,7 +261,7 @@ void App::powerJob() {
 }
 
 void App::bleJob() {
-  if (bleConsole_.update(nowMs())) finishDeferred();
+  if (bleConsole_.update(nowMs()) && restartAfterReply_) apply(machine_.restartRequested());
 }
 
 void App::ledJob() {
@@ -277,7 +277,7 @@ void App::consoleJob() {
   if (control.kind != CommandKind::None) {
     const char* error = change(control, true);
     diagnostics_.handle(control);  // C re-baselines the status line's rates
-    bleConsole_.controlResult(error, deferred_ != CommandKind::None);
+    bleConsole_.controlResult(error, restartAfterReply_);
   }
   char line[kStatusLineMaxBytes];
   bleConsole_.statusLine(line, diagnostics_.tick(PlatformClock::nowUs(), line, sizeof(line)));
@@ -296,11 +296,7 @@ const char* App::change(const ConsoleCommand& cmd, bool fromControl) {
       ble_.forgetBonds(fromControl);
       return nullptr;
     case CommandKind::Restart:
-      if (fromControl) {
-        deferred_ = cmd.kind;
-      } else {
-        apply(machine_.restartRequested());
-      }
+      requestRestart(fromControl);
       return nullptr;
     case CommandKind::ProfileSet:
       return setProfile(cmd.word, fromControl);
@@ -317,26 +313,11 @@ const char* App::change(const ConsoleCommand& cmd, bool fromControl) {
   return "not available";
 }
 
-void App::finishDeferred() {
-  const CommandKind k = deferred_;
-  deferred_ = CommandKind::None;
-  switch (k) {
-    case CommandKind::Restart:
-    case CommandKind::ProfileSet:
-      apply(machine_.restartRequested());
-      break;
-    case CommandKind::ForgetBonds:
-    case CommandKind::None:
-    case CommandKind::Report:
-    case CommandKind::Clear:
-    case CommandKind::Version:
-    case CommandKind::Protocol:
-    case CommandKind::ToggleStatus:
-    case CommandKind::Events:
-    case CommandKind::ProfileShow:
-    case CommandKind::BondStatus:
-    case CommandKind::BondWindow:
-      break;
+void App::requestRestart(bool fromControl) {
+  if (fromControl) {
+    restartAfterReply_ = true;
+  } else {
+    apply(machine_.restartRequested());
   }
 }
 
@@ -386,11 +367,7 @@ const char* App::setProfile(const char* name, bool fromControl) {
     console_.log("PROFILE: binding cleared: obd2 \xE2\x9C\x85");
   }
   // Device info, the schema and polling all follow the binding from boot.
-  if (fromControl) {
-    deferred_ = CommandKind::ProfileSet;
-  } else {
-    apply(machine_.restartRequested());
-  }
+  requestRestart(fromControl);
   return nullptr;
 }
 

@@ -45,8 +45,9 @@ class Diagnostics {
         reset_(reset),
         binding_(binding) {}
 
-  // One poll's result: Report, Version, ToggleStatus and a count act here;
-  // Clear re-baselines the status line's rate tracker.
+  // One poll's result: the report commands and the status-line count act
+  // here; Clear re-baselines the status line's rate tracker; App carries out
+  // the commands that change the device.
   void handle(const ConsoleCommand& cmd);
   // When a status line is due: prints it if the console asked for it, and
   // copies it to `bleLine` if a BLE client did, returning that length (0 for
@@ -54,9 +55,8 @@ class Diagnostics {
   size_t tick(uint64_t nowUs, char* bleLine, size_t bleCap);
   // A BLE client's count: that many status lines, once a second.
   void armBleStatus(uint32_t count);
-  // A report-only command's reply text for a BLE client (D, V, P, E,
-  // PROFILE).
-  // Truncated, never overrun; returns the length.
+  // A report command's reply text for a BLE client (reportOnly() in
+  // core/ConsoleEntry.h). Truncated, never overrun; returns the length.
   size_t formatBleReply(const ConsoleCommand& cmd, char* buf, size_t cap);
 
   // What this device is: the build, the device ID and the settings it was

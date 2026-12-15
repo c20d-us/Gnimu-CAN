@@ -148,8 +148,8 @@ static void testMapAndFunction() {
   assert(near(uds::decode(f, raw), 2.7f));
 }
 
-// The bmw-f87 profile's decoders against what the M2 gave (docs/uds-probe-test.md,
-// Results; docs/refresh-test.md). Subtracting barometric pressure is the
+// The bmw-f87 profile's decoders against what the M2 gave (read with
+// tools/uds_probe, and on drives). Subtracting barometric pressure is the
 // link's (tests/test_cars_bmw_f87.cpp).
 static const uds::DidDecoder& f87Did(uint16_t did) {
   for (const uds::DidDecoder& d : vehicle::kBmwF87.dids)

@@ -34,4 +34,4 @@ A brown-out while cranking restarts the unit; the log then has a new `# boot` se
 
 ### Probing a car with `uds_probe`
 
-The staged test, from the bench to the car, simplest first: [docs/uds-probe-test.md](../docs/uds-probe-test.md).
+Its commands, what each finds out, and the services it may send are described at the top of [`uds_probe.ino`](uds_probe/uds_probe.ino). Start with `OBD` and Mode 0x01, which any car answers, then try 0x22 reads; on the M2 the DME answers 0x22 on the OBD functional address (`0x7DF` → `0x7E8`).

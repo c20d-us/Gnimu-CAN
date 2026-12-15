@@ -50,6 +50,9 @@ arduino-cli compile \
   --output-dir "build/$out" \
   --build-property "compiler.cpp.extra_flags=${extra_flags}" \
   "$sketch" 2>&1 | tee "$log"
+# arduino-cli also copies the binaries into the sketch's own build/ folder;
+# flash.sh uses only build/$out, so the copy goes.
+rm -rf "$sketch/build"
 
 # Our warnings, found by the sketch's own path, which arduino-cli reports for
 # every project source. grep finding none is the pass.

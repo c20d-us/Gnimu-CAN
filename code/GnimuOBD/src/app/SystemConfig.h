@@ -151,7 +151,8 @@ constexpr uint32_t kBleCommandGapMs = 500;
 constexpr size_t kControlReplyBytes = 96;
 constexpr uint32_t kControlConfirmMs = 10000;
 constexpr uint32_t kControlActDelayMs = 250;
-// New BLE bonds are accepted for this long after boot, and after B.
+// How long the bonding window stays open (unless a new bond closes it
+// sooner): at boot when no bonds are kept, and after B.
 constexpr uint32_t kBondWindowMs = 120000;
 
 // The bus and the supply

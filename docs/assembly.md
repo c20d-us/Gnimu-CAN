@@ -122,7 +122,11 @@ Holes for the carrier's four corner standoffs need to be drilled in the bottom o
 
 ## Before it goes in the car
 
-- **Flash and check it on the bench first.** Follow [Build and flash](../README.md#build-and-flash), then the bench steps in [First car test](car-test.md#before-the-car-on-the-bench), including the supply calibration. Each board's voltage reading needs its own `kSupplyCalibration`.
+- **Flash and check it on the bench first,** following [Build and flash](../README.md#build-and-flash):
+  - **Board check.** `scripts/tool.sh board_check --flash --monitor`: the LED blinks, BLE advertises, and A0 reads.
+  - **Calibrate the supply reading.** Each board needs its own `kSupplyCalibration`. Flash the firmware (`scripts/flash.sh --build --monitor`), set the bench supply to about 12.6V, and measure it **with a multimeter at the board's 12V input**, not the supply's display. Read `Supply:` from the `D` report and set `kSupplyCalibration` in `Config.h` to *meter ÷ reported*, times the current value. Rebuild, flash, and check at 12.0V and 14.2V too: within about ±0.05V is good.
+  - **Fake ECU run** on the [bench rig](architecture.md#bench-rig): the device finds the fake ECU and polls it; `OFF`/`ON` loses and finds it again; with the fake ECU on `GATEWAY`, the device probes within about 5 s of the bus going silent.
+  - **Termination switch off.** The CAN Pal's termination switch must be **off** before the board goes in a car, whose bus is already terminated. (It's on for the bench rig.)
 - **Connecting a laptop in the car:** plug the device in with the switch off, plug in the laptop's USB-C cable, then switch it on. A USB-C laptop may not connect to a board that's already powered.
 - **Whenever you're not using it:** switch it off or unplug it. The OBD-II port is powered with the car off, and the device has no sleep and no low-voltage cutoff, so left on it draws from the car's battery for as long as it's connected.
 

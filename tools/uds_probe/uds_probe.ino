@@ -39,8 +39,7 @@
 // multi-frame 20-23 ms.
 //
 // On the M2 (2026-12-03), 0x6F1 got no reply through the OBD port. The DME
-// answers 0x22 on the OBD functional address instead: type OBD first. Results
-// in docs/uds-probe-test.md.
+// answers 0x22 on the OBD functional address instead: type OBD first.
 //
 // Only reads, and settings the ECU forgets by itself. The services it sends
 // are 0x01 and 0x09 (OBD-II), 0x22 (read), 0x3E (tester present), 0x10 with

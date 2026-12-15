@@ -4,8 +4,8 @@
 
 #pragma once
 
-// BMW F87 (M2, N55 engine). Checked on the M2 (docs/uds-probe-test.md,
-// docs/refresh-test.md).
+// BMW F87 (M2, N55 engine). Checked on the M2, with tools/uds_probe and on
+// drives.
 
 #include "Profile.h"
 

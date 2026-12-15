@@ -29,12 +29,12 @@ struct ConsoleCommand {
 class Console {
  public:
   void begin();
-  // Reads waiting input as entries ended by Enter: 'D' report, 'C' clear,
-  // 'V' version, 'P' protocol, 'L' toggles status reporting (at most kStatusMaxCount
-  // lines), 'R' restarts, or a number 0..kStatusMaxCount arms exactly that
-  // many status reports. Anything else is rejected whole, with a message. Each call
-  // handles at most one entry and reads at most the longest valid entry's
-  // bytes, so a paste can't hold up the loop; the rest waits for later calls.
+  // Reads waiting input as entries ended by Enter: a command
+  // (core/ConsoleEntry.h lists them) or a number 0..kStatusMaxCount, which
+  // arms that many status lines. Anything else is rejected whole, with a
+  // message. Each call handles at most one entry and reads at most the
+  // longest valid entry's bytes, so a paste can't hold up the loop; the rest
+  // waits for later calls.
   ConsoleCommand poll();
   void printReport(const JobTable& jobs, const DeviceStatus& status);
   // Text of several '\n'-separated lines, sent a line at a time like a report.

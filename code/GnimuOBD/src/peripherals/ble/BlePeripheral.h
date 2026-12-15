@@ -57,8 +57,8 @@ struct BleIdentity {
 // command over; everything else, including logging, happens on the loop.
 class BlePeripheral {
  public:
-  // Builds the GATT table, opens the bonding window and starts advertising.
-  // True once advertising.
+  // Builds the GATT table and starts advertising, opening the bonding window
+  // if no bonds are kept. True once advertising.
   bool begin(const BleIdentity& id, Console& log);
   // Loop housekeeping: logs connection and security edges, and closes the
   // bonding window when it runs out.
