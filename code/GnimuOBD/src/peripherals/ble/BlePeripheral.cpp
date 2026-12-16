@@ -16,6 +16,7 @@
 #include <atomic>
 
 #include "../../app/SystemConfig.h"
+#include "../../core/vendor/gnimu_frame/frame_v1.h"
 #include "../../platform/Clock.h"
 
 #if !defined(CONFIG_NIMBLE_ENABLED)
@@ -23,6 +24,8 @@
 #endif
 
 namespace gnimu {
+
+namespace frame = gnimu_frame::v1;
 
 namespace {
 
@@ -121,6 +124,7 @@ void setBonding(bool on) { ble_hs_cfg.sm_bonding = on ? 1 : 0; }
 
 // The most bonds the stack keeps: the ESP32 core is built with 3.
 constexpr int kMaxBonds = CONFIG_BT_NIMBLE_MAX_BONDS;
+static_assert(kMaxBonds == config::kBleMaxBonds, "kBleMaxBonds must match the BLE stack's bond slots");
 
 // The phones bonded now, by identity address.
 int bondedPeers(ble_addr_t (&out)[kMaxBonds]) {
@@ -249,19 +253,19 @@ bool BlePeripheral::begin(const BleIdentity& id, Console& log) {
   server = BLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks());
 
-  BLEService* gnimu = server->createService(kGnimuServiceUuid);
-  frameChar = gnimu->createCharacteristic(kGnimuFrameV1Uuid,
+  BLEService* gnimu = server->createService(frame::kServiceUuid);
+  frameChar = gnimu->createCharacteristic(frame::kFrameUuid,
                                           BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ);
   frameChar->setCallbacks(new FrameCallbacks());
-  addReadOnly(gnimu, kGnimuSchemaUuid, id.schemaJson);
-  addReadOnly(gnimu, kGnimuDeviceInfoUuid, id.deviceInfoJson);
-  consoleChar = gnimu->createCharacteristic(kGnimuConsoleUuid, BLECharacteristic::PROPERTY_WRITE |
+  addReadOnly(gnimu, frame::kSchemaUuid, id.schemaJson);
+  addReadOnly(gnimu, frame::kDeviceInfoUuid, id.deviceInfoJson);
+  consoleChar = gnimu->createCharacteristic(frame::kConsoleUuid, BLECharacteristic::PROPERTY_WRITE |
                                                                    BLECharacteristic::PROPERTY_WRITE_NR |
                                                                    BLECharacteristic::PROPERTY_NOTIFY);
   consoleChar->setCallbacks(new CommandCallbacks(consoleSlot));
   // Writing, and turning on notifications, need an encrypted link: an
   // unpaired client is refused, and its phone offers to pair.
-  controlChar = gnimu->createCharacteristic(kGnimuControlUuid,
+  controlChar = gnimu->createCharacteristic(frame::kControlUuid,
                                             BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_ENC |
                                                 BLECharacteristic::PROPERTY_NOTIFY | BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC);
   controlChar->setCallbacks(new CommandCallbacks(controlSlot));
@@ -276,7 +280,7 @@ bool BlePeripheral::begin(const BleIdentity& id, Console& log) {
   info->start();
 
   BLEAdvertising* adv = BLEDevice::getAdvertising();
-  adv->addServiceUUID(kGnimuServiceUuid);
+  adv->addServiceUUID(frame::kServiceUuid);
   adv->setScanResponse(true);
   // The library restarts advertising from its own disconnect event, so a
   // connect and disconnect between two update() passes can't strand it.
@@ -315,8 +319,8 @@ void BlePeripheral::update() {
       // A new bond, or a bonded phone back: only a new one closes the window.
       ble_addr_t peers[kMaxBonds];
       const int n = bondedPeers(peers);
-      if (windowOpen_ && n > bondsAtOpen_) {
-        windowOpen_ = false;
+      if (window_.isOpen() && n > bondsAtOpen_) {
+        window_.close();
         setBonding(false);
         log_->log("BLE: new bond, %d of %d - bonding window closed \xE2\x9C\x85", n, kMaxBonds);
       } else {
@@ -339,8 +343,7 @@ void BlePeripheral::update() {
     log_->log("BLE: bond storage full - %s not saved, no bond removed \xE2\x9D\x8C",
               refused == BLE_STORE_OBJ_TYPE_CCCD ? "a subscription" : "a key");
   }
-  if (windowOpen_ && static_cast<int32_t>(nowMs() - windowEndsMs_) >= 0) {
-    windowOpen_ = false;
+  if (window_.expire(nowMs())) {
     setBonding(false);
     log_->log("BLE: bonding window closed");
   }
@@ -350,15 +353,13 @@ bool BlePeripheral::openBondWindow() {
   if (!started_) return false;
   ble_addr_t peers[kMaxBonds];
   const int n = bondedPeers(peers);
-  if (n >= kMaxBonds) {
+  if (!window_.open(static_cast<uint8_t>(n), nowMs())) {
     log_->log("BLE: no room for another bond (%d of %d) - U forgets the others \xE2\x9D\x8C", n, kMaxBonds);
     return false;
   }
-  windowOpen_ = true;
-  windowEndsMs_ = nowMs() + config::kBondWindowMs;
   bondsAtOpen_ = n;
   setBonding(true);
-  log_->log("BLE: bonding window open for %lu s", static_cast<unsigned long>(config::kBondWindowMs / 1000));
+  log_->log("BLE: bonding window open for %lu s", static_cast<unsigned long>(window_.lengthS()));
   return true;
 }
 
@@ -369,8 +370,7 @@ BondStatus BlePeripheral::bondStatus(bool forClient) const {
   s.bonds = bondedPeers(peers);
   s.maxBonds = kMaxBonds;
   // Until update() closes it, a window past its end reads as closed.
-  const int32_t leftMs = static_cast<int32_t>(windowEndsMs_ - nowMs());
-  if (windowOpen_ && leftMs > 0) s.windowLeftS = (static_cast<uint32_t>(leftMs) + 999) / 1000;
+  s.windowLeftS = window_.secondsLeft(nowMs());
   ble_gap_conn_desc desc = {};
   if (forClient && connected() && ble_gap_conn_find(server->getConnId(), &desc) == 0) {
     s.client = BondStatus::Client::NotBonded;

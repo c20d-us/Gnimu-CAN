@@ -13,6 +13,7 @@
 #include "../core/Obd2.h"
 #include "../core/Report.h"
 #include "../core/TextOut.h"
+#include "../core/vendor/gnimu_frame/frame_v1.h"
 #include "../platform/Board.h"
 #include "../platform/CanPort.h"
 #include "../platform/HardwareId.h"
@@ -21,7 +22,6 @@
 #include "../platform/StatusLedPort.h"
 #include "../platform/SupplyAdc.h"
 #include "../platform/Watchdog.h"
-#include "../protocol/frame_v1.h"
 #include "BuildInfo.h"
 
 namespace gnimu {
@@ -387,7 +387,7 @@ const char* App::setProfile(const char* name, bool fromControl) {
 void App::clearStats() {
   scheduler_.clearStats();
   loops_ = 0;
-  ble_.clearMaxSend();
+  ble_.clearStats();
 }
 
 }  // namespace gnimu

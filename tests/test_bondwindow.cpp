@@ -1,0 +1,71 @@
+// Gnimu-CAN - vehicle CAN telemetry over BLE
+// Copyright (C) 2026 Chris Halstead
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <assert.h>
+#include <stdio.h>
+
+#include "../code/GnimuOBD/src/core/BondWindow.h"
+
+using namespace gnimu;
+
+static void testOpensForItsLength() {
+  BondWindow w(120000, 3);
+  assert(!w.isOpen() && w.secondsLeft(0) == 0);
+  assert(w.open(0, 1000));
+  assert(w.isOpen() && w.secondsLeft(1000) == 120);
+  // Rounded up: an open window never reads 0 s.
+  assert(w.secondsLeft(120999) == 1);
+  assert(!w.expire(120999));
+  assert(w.expire(121000) && !w.isOpen());
+  // Only the first call after the time is up reports it.
+  assert(!w.expire(121001));
+}
+
+static void testFullNeverOpens() {
+  BondWindow w(120000, 3);
+  assert(w.open(2, 0));
+  w.close();
+  assert(!w.open(3, 0) && !w.isOpen());
+  assert(!w.open(4, 0));
+}
+
+static void testReopeningRestartsTheTime() {
+  BondWindow w(120000, 3);
+  w.open(0, 0);
+  w.open(1, 100000);
+  assert(w.secondsLeft(100000) == 120 && !w.expire(150000));
+}
+
+static void testCloseEndsIt() {
+  BondWindow w(120000, 3);
+  w.open(0, 0);
+  w.close();
+  assert(!w.isOpen() && w.secondsLeft(10) == 0 && !w.expire(200000));
+}
+
+static void testWrapsWithTheClock() {
+  BondWindow w(120000, 3);
+  const uint32_t start = 0xFFFFFFFFu - 1000;
+  w.open(0, start);
+  assert(w.secondsLeft(start + 61000) == 59 && !w.expire(start + 61000));
+  assert(w.expire(start + 120000));
+}
+
+// Past its time but not yet expired: no seconds left, never "0 s" open.
+static void testPastItsTimeReadsClosed() {
+  BondWindow w(120000, 3);
+  w.open(0, 0);
+  assert(w.secondsLeft(200000) == 0);
+}
+
+int main() {
+  testOpensForItsLength();
+  testFullNeverOpens();
+  testReopeningRestartsTheTime();
+  testCloseEndsIt();
+  testWrapsWithTheClock();
+  testPastItsTimeReadsClosed();
+  puts("bondwindow: all tests passed");
+  return 0;
+}

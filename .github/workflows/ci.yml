@@ -1,0 +1,36 @@
+# Gnimu-CAN - vehicle CAN telemetry over BLE
+# Copyright (C) 2026 Chris Halstead
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: tests/run.sh
+
+  compile:
+    name: compile GnimuOBD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: arduino/setup-arduino-cli@v2
+      # The version scripts/setup.sh installs. CAN (TWAI) and BLE (NimBLE)
+      # come with it; there are no libraries to install.
+      - name: Install board core
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+      - run: scripts/build.sh GnimuOBD

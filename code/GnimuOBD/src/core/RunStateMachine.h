@@ -117,14 +117,14 @@ inline const char* stateName(RunState s) {
 
 inline const char* faultMessage(FaultReason f) {
   switch (f) {
-    case FaultReason::None:
-      return "Fault: none";
     case FaultReason::CanFailed:
-      return "Fault: the CAN controller failed to start \xE2\x9D\x8C";
+      return "The CAN controller failed to start. Send R or power-cycle to retry. Everything else stopped.";
     case FaultReason::BleFailed:
-      return "Fault: BLE failed to start - nothing for a client to connect to \xE2\x9D\x8C";
+      return "BLE failed to start. Send R or power-cycle to retry. Everything else stopped.";
+    case FaultReason::None:
+      break;
   }
-  return "Fault: unknown";
+  return "Fault";
 }
 
 inline const char* restartReasonText(RestartReason r) {

@@ -10,10 +10,10 @@
 
 #include "../core/BleJson.h"
 #include "../core/BondStatus.h"
+#include "../core/vendor/gnimu_frame/frame_v1.h"
 #include "../platform/Board.h"
 #include "../platform/CanPort.h"
 #include "../platform/Clock.h"
-#include "../protocol/frame_v1.h"
 #include "BuildInfo.h"
 #include "SystemConfig.h"
 
@@ -80,13 +80,10 @@ void Diagnostics::handle(const ConsoleCommand& cmd) {
       printReport();
       break;
     case CommandKind::Clear:
-      // The counters were just cleared, so the old baseline would read as a
-      // backwards jump; measure the next line from now instead.
-      if (statusRemaining_ != 0 || bleStatusRemaining_ != 0) {
-        const uint64_t now = PlatformClock::nowUs();
-        frameRate_.reset(ble_.stats().sent, now);
-        for (size_t i = 0; i < obd_.channelCount; i++) channelRate_[i].reset(obd_.channels[i].replies, now);
-      }
+      // The BLE send counters were just cleared, so the old baseline would
+      // read as a backwards jump; measure the next line from now instead. C
+      // leaves the OBD counters, so their rates carry on.
+      if (statusRemaining_ != 0 || bleStatusRemaining_ != 0) frameRate_.reset(ble_.stats().sent, PlatformClock::nowUs());
       break;
     case CommandKind::Version:
       printVersion();
@@ -323,8 +320,8 @@ size_t Diagnostics::formatProtocol(char* buf, size_t cap) const {
     if (detail::displayWidth(channels[i].name) > wName) wName = detail::displayWidth(channels[i].name);
   detail::Out o{buf, cap, 0};
   o.put("Gnimu-OBD Protocol\n");
-  o.put("  Service         %s\n", kGnimuServiceUuid);
-  o.put("  Notify          %s\n", kGnimuFrameV1Uuid);
+  o.put("  Service         %s\n", frame::kServiceUuid);
+  o.put("  Notify          %s\n", frame::kFrameUuid);
   o.put("  Packet length   %u\n\n", static_cast<unsigned>(frame::kFrameBytes));
   o.put("  ");
   o.left("Name", wName + 2);

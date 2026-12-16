@@ -94,10 +94,11 @@ size_t Console::formatEvents(char* buf, size_t cap, size_t lastN) const {
   size_t len = 0;
   events_.forEachLine(
       [&](const char* text, size_t n) {
-        if (cap == 0 || len + n + 1 > cap) return;
+        if (cap == 0 || len + n + 2 > cap) return;
         memcpy(buf + len, text, n);
         len += n;
         buf[len++] = '\n';
+        buf[len] = '\0';
       },
       lastN);
   return len;

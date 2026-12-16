@@ -14,7 +14,7 @@
 
 Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data from a car's CAN bus via OBD-II and streams it over BLE (Bluetooth Low Energy) at a fixed rate, for telemetry apps to record alongside GNSS and IMU data. It's a companion project to [Gnimu](https://github.com/c20d-us/Gnimu).
 
-The first version of the device, **Gnimu-OBD** (`code/GnimuOBD/`), plugs into a vehicle's OBD-II port. By default it polls standard Mode 0x01 OBD-II PIDs, which should work on most cars from 2008 on. In a car with a vehicle profile bound to its VIN, it can also poll manufacturer-specific UDS 0x22 identifiers. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol). What data fields it fills are listed in [docs/ble-protocol.md](docs/ble-protocol.md).
+The first version of the device, **Gnimu-OBD** (`code/GnimuOBD/`), plugs into a vehicle's OBD-II port. By default it polls standard Mode 0x01 OBD-II PIDs, which should work on most cars from 2008 on. In a car with a vehicle profile bound to its VIN, it can also poll manufacturer-specific UDS 0x22 identifiers. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol). What data fields it fills are listed in [docs/gnimu-protocol.md](docs/gnimu-protocol.md).
 
 > [!WARNING]
 > **This device connects to your car's diagnostic port and transmits on its CAN bus.** It's a personal project, not a product: it hasn't been tested on any cars other than the author's, and it comes with no warranty. If you build or use it, you do so entirely at your own risk. Read [Use at your own risk](#use-at-your-own-risk) first.
@@ -57,7 +57,7 @@ Each takes the sketch's name, its folder under `code/`; while there's only one, 
 
 To build a release, check out its tag first (e.g., `git checkout v0.1.0`). `build.sh` stamps the version (from the latest tag, as in `0.1.0-3-gabc1234`), git revision and build time into the firmware, and fails on any compiler warning in the sketch's own code. `flash.sh` uploads what was last built (add `--build` to build first) and finds the XIAO by its USB ID; with more than one plugged in, pass `--port /dev/cu.usbmodemXXXX`.
 
-Every [vehicle profile](docs/architecture.md#vehicle-profiles) is in every build: `obd2` for any car, and `bmw-f87`, which reads RPM, pedal, throttle and boost from an M2's DME over UDS 0x22, where they refresh far faster than over OBD-II, and adds gear and oil pressure. The device runs `obd2` until a profile is bound to the car: plug in, wait until it's polling, then type `PROFILE bmw-f87` on the USB console (or send it over [BLE Control](docs/ble-protocol.md#control) from a bonded phone). That saves a binding of the profile to the car's VIN and restarts; from then on the device runs it in that car and `obd2` in any other unbound vehicle. `PROFILE` alone shows the binding, and `PROFILE obd2` while running on a bound vehicle clears the VIN binding and reverts to standard OBD-II polling.
+Every [vehicle profile](docs/architecture.md#vehicle-profiles) is in every build: `obd2` for any car, and `bmw-f87`, which reads RPM, pedal, throttle and boost from an M2's DME over UDS 0x22, where they refresh far faster than over OBD-II, and adds gear and oil pressure. The device runs `obd2` until a profile is bound to the car: plug in, wait until it's polling, then type `PROFILE bmw-f87` on the USB console (or send it over [BLE Control](docs/gnimu-protocol.md#control) from a bonded phone). That saves a binding of the profile to the car's VIN and restarts; from then on the device runs it in that car and `obd2` in any other unbound vehicle. `PROFILE` alone shows the binding, and `PROFILE obd2` while running on a bound vehicle clears the VIN binding and reverts to standard OBD-II polling.
 
 If you want to use a USB-connected host while the device is connected to the OBD-II port in a vehicle, connect USB **before** plugging the device into the OBD-II port, or it won't show up (see [Bench rig](docs/architecture.md#bench-rig)).
 
@@ -67,6 +67,8 @@ The host tests cover the hardware-independent logic in `code/GnimuOBD/src/core`,
 tests/run.sh
 ```
 
+CI runs them, and builds the firmware, on every push.
+
 ## Layout
 
 ```
@@ -75,15 +77,15 @@ code/GnimuOBD/          The Gnimu-OBD firmware sketch
   Config.h              The settings you might change
   src/
     core/               Logic with no hardware: scheduler, states, supply monitor, OBD-II and UDS codecs and pollers, report text (host-tested)
+      vendor/gnimu_frame/ The Gnimu protocol frame encoder, copied unchanged from Gnimu-protocol
     platform/           The board: clock, watchdog, reset reason, CAN controller, LED, supply ADC, console port
     peripherals/        BLE (the Gnimu service on NimBLE)
-    protocol/           The Gnimu protocol frame encoder, copied from Gnimu-protocol
     app/                The job table, states, boot log, console and diagnostics; ObdBus: the bus search, probe, discovery and polling (host-tested)
     vehicles/           Vehicle profiles: obd2, bmw-f87
 docs/
   architecture.md       Firmware design
   assembly.md           Building the 12V device into its project box
-  ble-protocol.md       BLE identity, frame fields, AutoXDL setup, Console and Control
+  gnimu-protocol.md     BLE identity, frame fields, AutoXDL setup, Console and Control
 images/assembly/        Assembly photos (full size and thumbs/)
 scripts/                setup.sh, build.sh, flash.sh, and tool.sh for the diagnostic sketches
 tests/                  Host tests for src/core, and the fake car and car models

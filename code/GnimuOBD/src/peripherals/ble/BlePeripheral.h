@@ -8,20 +8,13 @@
 #include <stdint.h>
 
 #include "../../app/Console.h"
+#include "../../app/SystemConfig.h"
 #include "../../core/BleStats.h"
 #include "../../core/BondStatus.h"
+#include "../../core/BondWindow.h"
 #include "BleLink.h"
 
 namespace gnimu {
-
-// The Gnimu protocol's UUIDs, the same on every Gnimu device
-// (Gnimu-protocol, docs/frame.md).
-constexpr char kGnimuServiceUuid[] = "9074beb4-2f1a-4b5f-9818-fe2d2277ef05";
-constexpr char kGnimuFrameV1Uuid[] = "0752d3c3-ceaf-462f-a944-bcc06c57284b";
-constexpr char kGnimuSchemaUuid[] = "1c9b3945-10eb-4fd0-a5a4-b9d80842380d";
-constexpr char kGnimuDeviceInfoUuid[] = "6d0adfef-8218-488a-a5f9-1ba05f422c22";
-constexpr char kGnimuConsoleUuid[] = "10c6ca42-2889-4c3e-aa00-25211918ec8f";
-constexpr char kGnimuControlUuid[] = "4a645ea2-aa0c-4854-9c5d-e8c60b38a3b1";
 
 // The longest Console or Control command a client may write.
 constexpr size_t kBleCommandMax = 32;
@@ -69,7 +62,8 @@ class BlePeripheral {
   // (notifications not enabled, for one).
   bool send(const uint8_t* data, size_t len);
   BleStats stats() const;
-  void clearMaxSend() { link_.clearMaxSend(); }
+  // Console C: every send counter in stats() starts again from zero.
+  void clearStats() { link_.clear(); }
 
   // A Console command a client has written, if one is waiting: copied into
   // `out` (NUL-terminated). Loop only.
@@ -99,8 +93,7 @@ class BlePeripheral {
   BleLink link_;  // MTU refusal, send counters, connection-edge logging
   Console* log_ = nullptr;
   bool started_ = false;
-  bool windowOpen_ = false;
-  uint32_t windowEndsMs_ = 0;
+  BondWindow window_{config::kBondWindowMs, config::kBleMaxBonds};
   int bondsAtOpen_ = 0;  // a bond count above it is a new bond
 };
 

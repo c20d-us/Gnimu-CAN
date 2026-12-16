@@ -43,7 +43,7 @@
 #include "../core/Uds.h"
 #include "../core/VehicleActivity.h"
 #include "../core/Vin.h"
-#include "../protocol/frame_v1.h"
+#include "../core/vendor/gnimu_frame/frame_v1.h"
 #include "../vehicles/Profiles.h"
 #include "SystemConfig.h"
 

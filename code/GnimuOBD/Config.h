@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 
-#include "src/protocol/layout_v1.h"
+#include "src/core/vendor/gnimu_frame/layout_v1.h"
 
 namespace gnimu {
 namespace config {

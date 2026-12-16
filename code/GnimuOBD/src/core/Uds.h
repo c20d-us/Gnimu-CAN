@@ -7,11 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../protocol/layout_v1.h"
 #include "CanFrame.h"
 #include "List.h"
 #include "Obd2.h"
 #include "ReadRequest.h"
+#include "vendor/gnimu_frame/layout_v1.h"
 
 namespace gnimu {
 namespace uds {

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "../core/ConfirmWindow.h"
 #include "../core/DeviceStatus.h"
 #include "../core/ResetReason.h"
 #include "../core/RunStateMachine.h"

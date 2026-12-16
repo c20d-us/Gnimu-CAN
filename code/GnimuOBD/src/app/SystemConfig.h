@@ -152,8 +152,11 @@ constexpr size_t kControlReplyBytes = 96;
 constexpr uint32_t kConfirmWindowMs = 10000;
 constexpr uint32_t kControlActDelayMs = 250;
 // How long the bonding window stays open (unless a new bond closes it
-// sooner): at boot, and after B.
+// sooner): at boot, and after B; and the most bonds kept, which must match
+// the BLE stack's CONFIG_BT_NIMBLE_MAX_BONDS (BlePeripheral.cpp checks).
 constexpr uint32_t kBondWindowMs = 120000;
+constexpr uint8_t kBleMaxBonds = 3;
+static_assert(kBleMaxBonds >= 3, "the Gnimu protocol asks for at least three bonds");
 
 // The bus and the supply
 

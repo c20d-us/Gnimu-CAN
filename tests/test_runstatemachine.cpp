@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../code/GnimuOBD/src/core/ResetReason.h"
 #include "../code/GnimuOBD/src/core/RunStateMachine.h"
@@ -77,7 +78,14 @@ static void testRestartCodeSurvivesOnlySoftwareResets() {
   assert(!makeResetRecord(ResetCause::Software, 200).restartKnown);
 }
 
+// The boot log's fault line says what failed and what to do.
+static void testFaultMessages() {
+  assert(strstr(faultMessage(FaultReason::CanFailed), "CAN controller failed to start. Send R or power-cycle"));
+  assert(strstr(faultMessage(FaultReason::BleFailed), "BLE failed to start. Send R or power-cycle"));
+}
+
 int main() {
+  testFaultMessages();
   testBootWaitsForVehicle();
   testBleFailureFaults();
   testVehicleComesAndGoesWithoutRestart();

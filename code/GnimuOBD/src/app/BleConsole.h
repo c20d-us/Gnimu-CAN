@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../core/ConfirmWindow.h"
 #include "../core/ConsoleEntry.h"
 #include "../core/ConsoleReply.h"
 #include "../peripherals/ble/BlePeripheral.h"

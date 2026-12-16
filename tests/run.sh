@@ -24,7 +24,7 @@ for t in test_*.cpp; do
 done
 # The protocol headers are shared with the Gnimu family, whose oldest
 # toolchain is C++11: they must still compile there.
-for h in ../code/GnimuOBD/src/protocol/*.h; do
+for h in ../code/GnimuOBD/src/core/vendor/gnimu_frame/*.h; do
   echo "#include \"$h\"" | g++ -std=gnu++11 -Wall -Wextra -Werror -fsyntax-only -x c++ -
 done
 # Reads only: a request for any service but 0x01, 0x09, 0x21 or 0x22 (here

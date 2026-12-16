@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../protocol/layout_v1.h"
+#include "vendor/gnimu_frame/layout_v1.h"
 
 namespace gnimu {
 namespace obd2 {

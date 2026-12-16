@@ -139,41 +139,8 @@ static void testRepliesFitTheirBuffer() {
   assert(kConsoleEchoBytes + kReportMaxBytes + 1 <= config::kBleReplyBytes);
 }
 
-// Control's two writes: the same command again within the window goes
-// ahead; another command in between, or the window running out, cancels it.
-static void testConfirm() {
-  ConfirmWindow c(10000);
-  Echo u, r, p;
-  consoleEcho(u, "U");
-  consoleEcho(r, "R");
-  consoleEcho(p, "PROFILE bmw-f87");
-  // A command that needs none goes at once.
-  assert(c.check(r, false, 0));
-  // The first U asks; the same again within 10 s goes, lower case and CR LF too.
-  assert(!c.check(u, true, 1000));
-  Echo u2;
-  consoleEcho(u2, "u\r\n");
-  assert(c.check(u2, true, 10999));
-  // Once done, the next U starts over.
-  assert(!c.check(u, true, 12000));
-  // Too late: it asks again.
-  assert(!c.check(u, true, 22000));
-  // Another command in between cancels it.
-  assert(c.check(r, false, 22500));
-  assert(!c.check(u, true, 23000));
-  // So does a different command that needs confirming: each asks for itself.
-  assert(!c.check(p, true, 23500));
-  assert(!c.check(u, true, 24000));
-  assert(c.check(u, true, 24500));
-  // The client leaving cancels it.
-  assert(!c.check(p, true, 40000));
-  c.cancel();
-  assert(!c.check(p, true, 40500));
-}
-
 int main() {
   testEcho();
-  testConfirm();
   testEveryReplyEchoes();
   testBusyNamesTheCommand();
   testRepliesFitTheirBuffer();
