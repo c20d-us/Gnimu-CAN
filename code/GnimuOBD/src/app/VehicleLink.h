@@ -340,6 +340,14 @@ class VehicleLink {
     ticks_.tick(nowMs);
   }
 
+  // Console C: every polling count starts again from zero.
+  void clearStats(uint32_t nowMs) {
+    poller_.clearStats();
+    didPoller_.clearStats();
+    ticks_.clearStats();
+    refresh(nowMs);
+  }
+
   // Copies what polling knows into the summary, for the reports and the frame.
   void refresh(uint32_t nowMs) {
     const link::PollTable& t = table_;

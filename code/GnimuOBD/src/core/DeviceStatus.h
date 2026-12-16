@@ -25,8 +25,8 @@ namespace gnimu {
 struct CanSummary {
   bool noSupply;            // CAN is off: no 12V supply (USB alone)
   uint32_t trafficBitrate;  // the rate clean traffic was heard at, 0 for none yet
-  uint32_t framesSeen;      // frames received since boot
-  uint32_t probes;          // gateway probes since boot or the last vehicle found
+  uint32_t framesSeen;      // frames received since boot or C
+  uint32_t probes;          // gateway probes since boot, the last vehicle found, or C
   ProbeResult lastProbe;
 };
 

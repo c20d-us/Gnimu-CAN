@@ -80,10 +80,13 @@ void Diagnostics::handle(const ConsoleCommand& cmd) {
       printReport();
       break;
     case CommandKind::Clear:
-      // The BLE send counters were just cleared, so the old baseline would
-      // read as a backwards jump; measure the next line from now instead. C
-      // leaves the OBD counters, so their rates carry on.
-      if (statusRemaining_ != 0 || bleStatusRemaining_ != 0) frameRate_.reset(ble_.stats().sent, PlatformClock::nowUs());
+      // The counters were just cleared, so the old baseline would read as a
+      // backwards jump; measure the next line from now instead.
+      if (statusRemaining_ != 0 || bleStatusRemaining_ != 0) {
+        const uint64_t now = PlatformClock::nowUs();
+        frameRate_.reset(ble_.stats().sent, now);
+        for (size_t i = 0; i < obd_.channelCount; i++) channelRate_[i].reset(obd_.channels[i].replies, now);
+      }
       break;
     case CommandKind::Version:
       printVersion();

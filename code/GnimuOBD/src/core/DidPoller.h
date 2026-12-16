@@ -269,6 +269,16 @@ class DidPoller {
   // How long since the ECU last answered a 0x22 request (even "busy").
   uint32_t silentForMs(uint32_t nowMs) const { return nowMs - lastAnyReplyMs_; }
   const DidStats& stats() const { return stats_; }
+  // Console C: the counts and reply times start again from zero. What
+  // decides the polling (the in-a-row counts, states, singles) stays.
+  void clearStats() {
+    stats_.requests = stats_.replies = stats_.timeouts = stats_.malformed = stats_.refused = 0;
+    for (size_t i = 0; i < n_; i++) {
+      DidChannel& c = ch_[i];
+      c.requests = c.replies = c.misses = 0;
+      c.replyMsTotal = c.replyMsMax = 0;
+    }
+  }
   size_t channelCount() const { return n_; }
   const DidChannel& channel(size_t i) const { return ch_[i < n_ ? i : 0]; }
   uint32_t sendId() const { return sendId_; }

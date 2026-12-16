@@ -149,6 +149,12 @@ TxOutcome CanPort::txOutcome() {
   return TxOutcome::Pending;
 }
 
+void CanPort::clearStats() {
+  const twai_status_info_t s = driverStatus();
+  busErrorsAtStart = s.bus_error_count;
+  rxMissedAtStart = s.rx_missed_count;
+}
+
 CanStatus CanPort::status() {
   const twai_status_info_t s = driverStatus();
   CanStatus c = {};

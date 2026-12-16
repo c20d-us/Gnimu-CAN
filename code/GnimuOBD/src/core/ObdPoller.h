@@ -469,6 +469,16 @@ class ObdPoller {
     return s;
   }
   const BundleStats& bundleStats() const { return bundle_; }
+  // Console C: the counts and reply times start again from zero. What
+  // decides the polling (the in-a-row counts, states, fallback) stays.
+  void clearStats() {
+    for (size_t i = 0; i < N; i++) {
+      PollChannel& c = ch_[i];
+      c.requests = c.replies = c.timeouts = 0;
+      c.replyMsTotal = c.replyMsMax = 0;
+    }
+    bundle_.requests = bundle_.pidsAsked = bundle_.replies = bundle_.failures = 0;
+  }
 
  private:
   // The channel asked alone before falling back: the check channel (RPM) if

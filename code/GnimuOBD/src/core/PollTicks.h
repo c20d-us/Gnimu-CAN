@@ -158,6 +158,12 @@ class PollTicks {
   }
 
   const TickStats& stats() const { return stats_; }
+  // Console C: the tick counts and each channel's skipped turns start again
+  // from zero.
+  void clearStats() {
+    stats_ = TickStats();
+    for (size_t i = 0; i < N + M; i++) skipped_[i] = 0;
+  }
   // Turns channel `i` of a kind has skipped: its tick ended before its
   // request went.
   uint32_t skipped(RequestKind kind, size_t i) const { return inRange(kind, i) ? skipped_[slot(kind, i)] : 0; }

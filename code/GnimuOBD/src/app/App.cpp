@@ -388,6 +388,9 @@ void App::clearStats() {
   scheduler_.clearStats();
   loops_ = 0;
   ble_.clearStats();
+  bus_.clearStats(nowMs());
+  CanPort::clearStats();
+  console_.clearDropped();
 }
 
 }  // namespace gnimu

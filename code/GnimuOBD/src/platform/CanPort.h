@@ -38,6 +38,10 @@ struct CanPort {
   // until it stops saying Pending.
   static TxOutcome txOutcome();
   static CanStatus status();
+  // Console C: bus errors and missed frames count from now, as from a start.
+  // At a wrong bit rate errors come with every frame, so the bus search sees
+  // them again at once. TEC and REC are the controller's own and stay.
+  static void clearStats();
 };
 
 }  // namespace gnimu

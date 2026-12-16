@@ -191,6 +191,11 @@ static void testTimeoutAndFallBack() {
   // Each DID in the requests that failed missed 3 in a row: silent, still
   // in the rotation.
   assert(p.channel(kBrake).misses == 3 && p.channel(kBrake).state == ChannelState::Silent && p.inRotation(kBrake));
+  // C clears the counts, not what they decided.
+  p.clearStats();
+  assert(p.stats().timeouts == 0 && p.stats().requests == 0 && p.singles());
+  assert(p.channel(kBrake).misses == 0 && p.channel(kBrake).requests == 0 && p.channel(kBrake).missesInRow == 3);
+  assert(p.channel(kBrake).state == ChannelState::Silent);
   // One DID per request from here, whatever the chunk.
   t += 100;
   assert(ask(p, {kBrake, kGear}, t, req) && req.data[0] == 0x03 && did(req, 0) == 0x58B7);

@@ -426,6 +426,10 @@ static void testFallBack() {
   assert(p.takeFellBack() && !p.takeFellBack());
   const BundleStats& b = p.bundleStats();
   assert(b.fellBack && !b.active && b.fault == BundleFault::Timeout && b.failures == 5);
+  // C clears the counts, not the fallback.
+  p.clearStats();
+  assert(b.fellBack && b.fault == BundleFault::Timeout && b.failures == 0 && b.requests == 0 && b.pidsAsked == 0);
+  for (size_t i = 0; i < 5; i++) assert(p.channel(i).requests == 0 && p.channel(i).replyMsMax == 0);
   // One PID per request from now on.
   now += 60;
   assert(tickNext(tk, now, req) && req.data[0] == 2);

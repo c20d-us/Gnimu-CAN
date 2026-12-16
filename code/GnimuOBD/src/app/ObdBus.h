@@ -60,6 +60,12 @@ class ObdBus {
 
   void setTick(uint32_t tickMs) { link_.setTick(tickMs); }
 
+  // Console C: the frame, probe and polling counts start again from zero.
+  void clearStats(uint32_t nowMs) {
+    summary_.framesSeen = summary_.probes = 0;
+    link_.clearStats(nowMs);
+  }
+
   // Every can job (1 ms).
   BusEvent update(uint32_t nowMs, bool hasSupply) {
     event_ = BusEvent::None;
@@ -255,7 +261,7 @@ class ObdBus {
     rx_.stop();
     const uint32_t rate = config::kGatewayProbeBitrate;
     probe_.record(r, stepStartMs_);  // the interval runs from when it was sent
-    summary_.probes = probe_.attempts();
+    summary_.probes++;
     summary_.lastProbe = r;
     // The first, a change, then once a minute: the D report has the count.
     if (probeLog_.see(static_cast<uint8_t>(r))) {

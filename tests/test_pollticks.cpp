@@ -169,6 +169,10 @@ static void testLateAndDropped() {
     assert(s.late == 1 && s.dropped == 1);
     assert(r.ticks.skipped(RequestKind::Mode01, 0) == 1);  // RPM was in it
     assert(r.ticks.skipped(RequestKind::Did, 0) == 0);     // gear went
+    // C clears the counts; the schedule carries on.
+    r.ticks.clearStats();
+    assert(r.ticks.stats().late == 0 && r.ticks.stats().dropped == 0 && r.ticks.stats().ticks == 0);
+    assert(r.ticks.skipped(RequestKind::Mode01, 0) == 0 && r.ticks.started());
     return;
   }
   assert(false);

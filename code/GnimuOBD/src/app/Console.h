@@ -43,8 +43,9 @@ class Console {
   void log(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
   // Lets queued output reach the host before a reset.
   void flush();
-  // Bytes thrown away because the host stopped reading; never cleared.
+  // Bytes thrown away because the host stopped reading; C clears.
   uint32_t dropped() const { return dropped_; }
+  void clearDropped() { dropped_ = 0; }
 
   // The E command: the boot log and the recent events, or only the last
   // `lastN` events.
