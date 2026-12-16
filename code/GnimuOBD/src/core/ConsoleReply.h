@@ -156,17 +156,18 @@ class ConsoleGate {
   char busyEcho_[kConsoleEchoBytes + 1] = {};
 };
 
-// A Control command that erases something takes two writes (Gnimu protocol,
-// Control, Confirming): the first is answered "confirm", and the same
-// command again within `windowMs` goes ahead. Any other command in between,
-// or the time running out, cancels it. Commands are told apart by their echo
-// line. Pure logic.
-class ControlConfirm {
+// A command that erases something takes two writes (Gnimu protocol,
+// Control, Confirming), over Control and on the USB console alike: the first
+// is answered "confirm", and the same command again within `windowMs` goes
+// ahead. Any other command in between, or the time running out, cancels it.
+// Commands are told apart by a line naming the command and its argument:
+// Control's echo line, or the USB console's own. Pure logic.
+class ConfirmWindow {
  public:
-  explicit ControlConfirm(uint32_t windowMs) : windowMs_(windowMs) {}
+  explicit ConfirmWindow(uint32_t windowMs) : windowMs_(windowMs) {}
 
-  // Every Control command that runs, by its echo line. True: go ahead.
-  // False: answer "confirm" (`needsConfirm` and not yet confirmed).
+  // Every command that runs, by its line. True: go ahead. False: ask for
+  // the second write (`needsConfirm` and not yet confirmed).
   bool check(const char (&echo)[kConsoleEchoBytes + 1], bool needsConfirm, uint32_t nowMs) {
     const bool confirmed = armed_ && nowMs - armedMs_ < windowMs_ && strcmp(echo, echo_) == 0;
     armed_ = needsConfirm && !confirmed;

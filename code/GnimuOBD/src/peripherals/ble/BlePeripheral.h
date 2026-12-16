@@ -58,7 +58,7 @@ struct BleIdentity {
 class BlePeripheral {
  public:
   // Builds the GATT table and starts advertising, opening the bonding window
-  // if no bonds are kept. True once advertising.
+  // unless every bond slot is taken. True once advertising.
   bool begin(const BleIdentity& id, Console& log);
   // Loop housekeeping: logs connection and security edges, and closes the
   // bonding window when it runs out.

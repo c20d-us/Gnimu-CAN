@@ -283,16 +283,12 @@ bool BlePeripheral::begin(const BleIdentity& id, Console& log) {
   server->advertiseOnDisconnect(true);
   started_ = adv->start();
   log.log("BLE: advertising as \"%s\" %s", id.name, started_ ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
-  // The window opens by itself only for the first phone; after that, B
-  // opens it (Gnimu protocol, Bonding).
+  // The window opens at every boot, unless every bond slot is taken
+  // (Gnimu protocol, Bonding).
   if (started_) {
+    openBondWindow();
     ble_addr_t peers[kMaxBonds];
     const int n = bondedPeers(peers);
-    if (n == 0) {
-      openBondWindow();
-    } else {
-      log.log("BLE: %d of %d bonds kept - bonding window closed (B opens it)", n, kMaxBonds);
-    }
     for (int i = 0; i < n; i++) {
       char addr[40];
       formatAddr(peers[i], addr);

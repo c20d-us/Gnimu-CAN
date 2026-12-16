@@ -176,13 +176,13 @@ static void testReportLinesFitAPhone() {
 // The boot log's command help: every command, the number explained, the
 // commands BLE refuses marked USB only, and every line within 73 columns.
 static void testConsoleHelp() {
-  char buf[512];
+  char buf[640];
   const size_t n = formatConsoleHelp(buf, sizeof(buf), 3600);
   assert(n > 0 && n + 1 < sizeof(buf) && buf[n - 1] == '\n');
   for (const char* want : {"D report", "E event log", "E n", "V version", "P protocol", "A number 0-3600",
                            "0 stops", "USB or BLE Control: C clear", "R restart", "B bonding window",
                            "U forget bonds", "S BLE bonding", "USB only: L status on/off (up to 3600 lines)",
-                           "PROFILE: the vehicle profile", "PROFILE <name> bind"})
+                           "PROFILE: the vehicle profile", "PROFILE <name> bind", "sent twice within 10 s"})
     assert(strstr(buf, want) != nullptr);
   assert(strstr(buf, "N =") == nullptr);  // not an N command
   assert(strstr(buf, "W ") == nullptr);   // stay awake went with sleep

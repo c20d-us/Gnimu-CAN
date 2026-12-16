@@ -56,7 +56,7 @@ class BleConsole {
   ConsoleGate gate_{config::kBleCommandGapMs};
   ConsoleReply<config::kControlReplyBytes> controlReply_;
   ConsoleGate controlGate_{config::kBleCommandGapMs};
-  ControlConfirm confirm_{config::kControlConfirmMs};
+  ConfirmWindow confirm_{config::kConfirmWindowMs};
   char controlEcho_[kConsoleEchoBytes + 1] = {};  // the command poll() returned
   bool actPending_ = false;  // App acts once the reply is out
   bool actTimed_ = false;    // ... at actAtMs_

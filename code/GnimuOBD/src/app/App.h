@@ -67,6 +67,9 @@ class App {
   // from Control (R, PROFILE <name>) waits until its reply is out
   // (restartAfterReply_); from USB it happens at once.
   const char* change(const ConsoleCommand& cmd, bool fromControl);
+  // The USB console's U and PROFILE <name> take a second press, as over
+  // Control; every other command cancels a first one. True: go ahead.
+  bool confirmedOnUsb(const ConsoleCommand& cmd);
   // Restarts now (USB), or once Control's reply is out.
   void requestRestart(bool fromControl);
   // PROFILE <name>: binds the profile to the car found now, or clears the
@@ -114,6 +117,7 @@ class App {
   RunStateMachine machine_;
   uint8_t sequence_ = 0;  // the frame header's sequence number
   bool restartAfterReply_ = false;  // from Control: restart once its reply is out
+  ConfirmWindow usbConfirm_{config::kConfirmWindowMs};
   uint32_t loops_ = 0;
   ResetRecord reset_ = {};  // set first thing in begin()
   // Near last: it references most of the members above.

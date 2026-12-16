@@ -25,7 +25,8 @@ inline size_t formatConsoleHelp(char* buf, size_t cap, uint32_t maxCount) {
                          "  S BLE bonding: this phone's bond, the window, the bonds kept\n"
                          "  A number 0-%lu: that many status lines, one a second; 0 stops\n"
                          "  USB or BLE Control: C clear counters, R restart, B bonding window,\n"
-                         "  U forget bonds, PROFILE <name> bind to this car (obd2: unbind)\n"
+                         "  U forget bonds, PROFILE <name> bind to this car (obd2: unbind);\n"
+                         "    U and PROFILE <name> go ahead when sent twice within 10 s\n"
                          "  USB only: L status on/off (up to %lu lines)\n",
                          m, m);
   if (n < 0 || cap == 0) return 0;

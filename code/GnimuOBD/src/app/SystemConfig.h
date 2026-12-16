@@ -144,15 +144,15 @@ constexpr size_t kBleReplyBytes = kBootLogBytes + kEventLogBytes + 512;
 // BLE Console commands come no closer together than this; one sooner is
 // answered "busy".
 constexpr uint32_t kBleCommandGapMs = 500;
-// BLE Control (Gnimu protocol, Control): a reply is one short line; the
-// second write of a command that erases something comes within
-// kControlConfirmMs; a command that ends the connection acts
-// kControlActDelayMs after its reply has gone out.
+// BLE Control (Gnimu protocol, Control): a reply is one short line; a
+// command that ends the connection acts kControlActDelayMs after its reply
+// has gone out. The second write of a command that erases something, over
+// Control or on the USB console, comes within kConfirmWindowMs.
 constexpr size_t kControlReplyBytes = 96;
-constexpr uint32_t kControlConfirmMs = 10000;
+constexpr uint32_t kConfirmWindowMs = 10000;
 constexpr uint32_t kControlActDelayMs = 250;
 // How long the bonding window stays open (unless a new bond closes it
-// sooner): at boot when no bonds are kept, and after B.
+// sooner): at boot, and after B.
 constexpr uint32_t kBondWindowMs = 120000;
 
 // The bus and the supply

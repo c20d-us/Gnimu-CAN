@@ -142,7 +142,7 @@ static void testRepliesFitTheirBuffer() {
 // Control's two writes: the same command again within the window goes
 // ahead; another command in between, or the window running out, cancels it.
 static void testConfirm() {
-  ControlConfirm c(10000);
+  ConfirmWindow c(10000);
   Echo u, r, p;
   consoleEcho(u, "U");
   consoleEcho(r, "R");

@@ -117,7 +117,7 @@ void App::begin() {
   scheduler_.start();
   console_.log("%s.", stateName(machine_.state()));
   // The command help, a log line per line, so the event log keeps it too.
-  char help[512];
+  char help[640];
   const size_t helpLen = formatConsoleHelp(help, sizeof(help), config::kStatusMaxCount);
   for (size_t start = 0, i = 0; i < helpLen; i++) {
     if (help[i] != '\n') continue;
@@ -270,7 +270,7 @@ void App::ledJob() {
 
 void App::consoleJob() {
   const ConsoleCommand cmd = console_.poll();
-  if (controlCommand(cmd.kind)) change(cmd, false);
+  if ((cmd.kind != CommandKind::None || cmd.hasCount) && confirmedOnUsb(cmd) && controlCommand(cmd.kind)) change(cmd, false);
   diagnostics_.handle(cmd);
   // A Control command from a bonded client, through the same path.
   const ConsoleCommand control = bleConsole_.poll(nowMs());
@@ -281,6 +281,19 @@ void App::consoleJob() {
   }
   char line[kStatusLineMaxBytes];
   bleConsole_.statusLine(line, diagnostics_.tick(PlatformClock::nowUs(), line, sizeof(line)));
+}
+
+bool App::confirmedOnUsb(const ConsoleCommand& cmd) {
+  char line[kConsoleEchoBytes + 1];
+  snprintf(line, sizeof(line), "%d %s", static_cast<int>(cmd.kind), cmd.word);
+  if (usbConfirm_.check(line, needsConfirm(cmd.kind), nowMs())) return true;
+  const unsigned long s = static_cast<unsigned long>(config::kConfirmWindowMs / 1000);
+  if (cmd.kind == CommandKind::ForgetBonds) {
+    console_.log("BLE: send U again within %lu s to forget every bond; each phone then has to pair again", s);
+  } else {
+    console_.log("PROFILE: send PROFILE %s again within %lu s to go ahead", cmd.word, s);
+  }
+  return false;
 }
 
 const char* App::change(const ConsoleCommand& cmd, bool fromControl) {
