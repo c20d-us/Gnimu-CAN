@@ -4,7 +4,7 @@
 
 #pragma once
 
-// Gnimu-OBD settings: the values chosen for a build. Each one is checked when
+// GnimuOBD settings: the values chosen for a build. Each one is checked when
 // the firmware compiles (src/app/SystemConfig.h), so a value out of range
 // fails the build with a message saying why. The constants the firmware's
 // timing and safety depend on are in src/app/SystemConfig.h, not here.
@@ -19,8 +19,10 @@ namespace config {
 // BLE
 
 // Advertised name is "<prefix> <10-digit device ID>"; the prefix is also the
-// Device Information model string and the schema's product name.
-constexpr char kBleNamePrefix[] = "Gnimu-OBD";
+// Device Information model string and the schema's product name. Some apps
+// pick devices out of a scan by the name they expect, so set the name they
+// look for if yours does. Up to 19 characters.
+constexpr char kBleNamePrefix[] = "Gnimu-CAN";
 // Device Information manufacturer string.
 constexpr char kBleManufacturer[] = "Gnimu Labs";
 

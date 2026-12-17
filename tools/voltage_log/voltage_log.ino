@@ -56,7 +56,7 @@
 
 namespace {
 
-// The 12V carrier's pins and divider, as in Gnimu-OBD's BoardConfig.h
+// The 12V carrier's pins and divider, as in GnimuOBD's BoardConfig.h
 // (code/GnimuOBD/src/platform/esp32c6).
 constexpr uint8_t kSensePin = 0;          // A0: supply through 100k + 10k
 constexpr float kDivider = 11.0f;

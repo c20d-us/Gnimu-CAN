@@ -16,8 +16,8 @@ using namespace gnimu;
 static void testSchemaJson() {
   const FillMask fills[] = {{"vehicle", 3}, {"power", 1}};
   char buf[kBleJsonMaxBytes];
-  formatSchemaJson(buf, sizeof(buf), 1, "Gnimu-OBD", 20, fills, 2);
-  assert(strcmp(buf, "{\"v\":1,\"d\":\"Gnimu-OBD\",\"r\":20,\"fill\":{\"vehicle\":3,\"power\":1}}") == 0);
+  formatSchemaJson(buf, sizeof(buf), 1, "Gnimu-CAN", 20, fills, 2);
+  assert(strcmp(buf, "{\"v\":1,\"d\":\"Gnimu-CAN\",\"r\":20,\"fill\":{\"vehicle\":3,\"power\":1}}") == 0);
 }
 
 static void testDeviceInfoJson() {

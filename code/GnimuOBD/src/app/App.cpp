@@ -77,7 +77,7 @@ void App::begin() {
   Watchdog::feed();
   decimalDeviceId(hardwareId(), deviceId_);
   diagnostics_.printVersion();
-  console_.log("Gnimu-OBD starting");
+  console_.log("Gnimu-CAN starting");
   char reset[64];
   formatReset(reset, sizeof(reset), reset_);
   console_.log("Reset: %s", reset);
