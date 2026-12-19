@@ -12,7 +12,7 @@
 [![Platform: ESP32-C6](https://img.shields.io/badge/platform-ESP32--C6-000000.svg)](#hardware)
 [![Language: C++ (Arduino)](https://img.shields.io/badge/language-C%2B%2B%20(Arduino)-00599C.svg)](https://www.arduino.cc/)
 
-Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data from a car's CAN bus via OBD-II and streams it over BLE (Bluetooth Low Energy) at a fixed rate, for telemetry apps to record alongside GNSS and IMU data. It's a companion project to [Gnimu](https://github.com/c20d-us/Gnimu).
+Gnimu-CAN is firmware for a Seeed Studio XIAO ESP32C6 that reads vehicle data from a car via OBD-II or directly from the CAN bus, and streams it over BLE (Bluetooth Low Energy) at a fixed rate, for telemetry apps to record alongside GNSS and IMU data. It's a companion project to [Gnimu](https://github.com/c20d-us/Gnimu).
 
 The first version of the device, **GnimuOBD** (`code/GnimuOBD/`), plugs into a vehicle's OBD-II port. By default it polls standard Mode 0x01 OBD-II PIDs, which should work on most cars from 2008 on. In a car with a vehicle profile bound to its VIN, it can also poll manufacturer-specific UDS 0x22 identifiers. It streams the shared [Gnimu protocol frame](https://github.com/c20d-us/Gnimu-protocol). What data fields it fills are listed in [docs/gnimu-protocol.md](docs/gnimu-protocol.md).
 
